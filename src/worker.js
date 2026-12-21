@@ -572,25 +572,122 @@ async function handleStats(env) {
   );
 }
 
+async function handleAdminSummary(request, env) {
+  const auth = isAdminAuthorized(request, env);
+  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+
+  const { results: statusRows } = await env.DB.prepare(
+    'SELECT status, COUNT(*) AS cnt FROM reports GROUP BY status'
+  ).all();
+
+  const counts = { approved: 0, pending: 0, duplicate: 0, rejected: 0, withdrawn: 0 };
+  let total = 0;
+  for (const row of statusRows || []) {
+    const n = Number(row.cnt || 0);
+    if (row.status in counts) counts[row.status] = n;
+    total += n;
+  }
+
+  let stopsCount = 0;
+  try {
+    const sRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM stops').first();
+    stopsCount = Number(sRow?.cnt || 0);
+  } catch {
+    stopsCount = 0;
+  }
+
+  return json({
+    ok: true,
+    total_reports: total,
+    by_status: counts,
+    stops_in_db: stopsCount,
+    submissions_paused: String(env?.SUBMISSIONS_PAUSED || 'false').toLowerCase() === 'true',
+    auto_approve: String(env?.AUTO_APPROVE ?? 'true').toLowerCase() === 'true'
+  });
+}
+
 async function handleAdminList(request, env, url) {
   const auth = isAdminAuthorized(request, env);
   if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
 
   const status = url.searchParams.get('status') || 'pending';
-  const allowed = ['pending', 'approved', 'rejected', 'duplicate', 'withdrawn'];
+  const allowed = ['all', 'pending', 'approved', 'rejected', 'duplicate', 'withdrawn'];
   if (!allowed.includes(status)) {
     return json({ ok: false, error: 'Invalid status filter.' }, 400);
   }
+  const route = url.searchParams.get('route')?.trim().toUpperCase() || '';
+
+  const clauses = [];
+  const binds = [];
+  if (status !== 'all') {
+    clauses.push('status = ?');
+    binds.push(status);
+  }
+  if (route) {
+    clauses.push('route = ?');
+    binds.push(route);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
 
   const { results } = await env.DB.prepare(
     `SELECT id, created_at, occurred_at, report_mode, route, stop_id, stop_name,
       direction, behaviour, note, lat_coarse, lon_coarse, source, status
-     FROM reports WHERE status = ? ORDER BY created_at DESC LIMIT 100`
+     FROM reports ${where} ORDER BY created_at DESC LIMIT 200`
   )
-    .bind(status)
+    .bind(...binds)
     .all();
 
   return json({ ok: true, status, reports: results || [] });
+}
+
+async function handleAdminDelete(request, env, id) {
+  const auth = isAdminAuthorized(request, env);
+  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+
+  await env.DB.prepare('DELETE FROM moderation_log WHERE report_id = ?').bind(id).run();
+  const res = await env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(id).run();
+  if (!res?.meta?.changes) {
+    return json({ ok: false, error: 'Report not found.' }, 404);
+  }
+  return json({ ok: true, id, deleted: true });
+}
+
+async function handleAdminExport(request, env, format) {
+  const auth = isAdminAuthorized(request, env);
+  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, occurred_at, created_at, report_mode, route, stop_id, stop_name,
+      direction, behaviour, note, lat_coarse, lon_coarse, source, status
+     FROM reports ORDER BY occurred_at DESC LIMIT 10000`
+  ).all();
+
+  const rows = results || [];
+  if (format === 'json') {
+    return json(
+      { exported_at: new Date().toISOString(), scope: 'admin_all_statuses', total: rows.length, reports: rows },
+      200,
+      { 'Content-Disposition': 'attachment; filename="spot-ghost-buses-admin-export.json"' }
+    );
+  }
+
+  const baseCsv = reportsToCsv(rows).trimEnd().split('\n');
+  const header = `${baseCsv[0]},status`;
+  const lines = [header];
+  for (let i = 0; i < rows.length; i++) {
+    lines.push(`${baseCsv[i + 1]},${rows[i].status || ''}`);
+  }
+  return new Response(lines.join('\n') + '\n', {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="spot-ghost-buses-admin-export.csv"',
+      ...SECURITY_HEADERS
+    }
+  });
 }
 
 async function handleAdminModerate(request, env, id) {
@@ -800,8 +897,25 @@ export default {
       });
     }
 
+    if (pathname === '/api/admin/summary' && request.method === 'GET') {
+      return handleAdminSummary(request, env);
+    }
+
+    if (pathname === '/api/admin/export.csv' && request.method === 'GET') {
+      return handleAdminExport(request, env, 'csv');
+    }
+
+    if (pathname === '/api/admin/export.json' && request.method === 'GET') {
+      return handleAdminExport(request, env, 'json');
+    }
+
     if (pathname === '/api/admin/reports' && request.method === 'GET') {
       return handleAdminList(request, env, url);
+    }
+
+    const adminDeleteMatch = pathname.match(/^\/api\/admin\/reports\/([a-f0-9-]{8,64})$/i);
+    if (adminDeleteMatch && request.method === 'DELETE') {
+      return handleAdminDelete(request, env, adminDeleteMatch[1]);
     }
 
     const adminModerateMatch = pathname.match(/^\/api\/admin\/reports\/([a-f0-9-]{8,64})\/moderate$/i);

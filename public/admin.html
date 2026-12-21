@@ -3,43 +3,75 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Moderation Queue — Spot Ghost Buses</title>
+  <title>Admin Console — Spot Ghost Buses</title>
   <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#131c26">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <main class="sheet" style="min-height:100svh; border-top:none;">
+  <main class="sheet">
     <div class="container">
       <div class="menu-header">
         <a href="/" class="btn btn-secondary btn-small">← App</a>
-        <span class="menu-title">Moderation Queue</span>
+        <span class="menu-title">Admin Console</span>
       </div>
 
-      <div class="card">
-        <h2>Admin authentication</h2>
-        <p class="muted">Protect <code>/admin.html</code> and <code>/api/admin/*</code> behind Cloudflare Access, and enter your <code>ADMIN_TOKEN</code> below (kept in session memory only).</p>
+      <div class="card" id="auth-card">
+        <h2>Administrator sign-in</h2>
+        <p class="muted">Enter your <code>ADMIN_TOKEN</code> (stored only in this browser tab's session memory). Protect <code>/admin.html</code> and <code>/api/admin/*</code> behind Cloudflare Access for two-layer security.</p>
         <div class="field">
           <label for="admin-token">Admin bearer token</label>
           <input id="admin-token" type="password" autocomplete="off" placeholder="Paste ADMIN_TOKEN">
         </div>
         <div class="row-actions">
-          <button type="button" class="btn btn-primary btn-small" id="load-btn">Load queue</button>
-          <select id="status-select" style="min-height:40px; padding:6px 10px; border:2px solid var(--border); border-radius:10px;">
-            <option value="pending">pending</option>
-            <option value="approved">approved</option>
-            <option value="duplicate">duplicate</option>
-            <option value="rejected">rejected</option>
-            <option value="withdrawn">withdrawn</option>
-          </select>
+          <button type="button" class="btn btn-primary btn-small" id="load-btn">Unlock &amp; Load</button>
+          <button type="button" class="btn btn-secondary btn-small" id="logout-btn" hidden>Lock</button>
         </div>
         <p class="muted" id="admin-status" aria-live="polite" style="margin-top:10px;"></p>
       </div>
 
-      <div class="card">
-        <h2 id="queue-heading">Reports</h2>
-        <ul class="report-list" id="queue-list">
-          <li class="muted">Enter your admin token and tap Load queue.</li>
-        </ul>
+      <div id="admin-workspace" hidden>
+        <div class="card">
+          <h2>Overall Data Summary</h2>
+          <div class="stat-grid">
+            <div class="stat-box">
+              <span class="stat-num" id="sum-approved">—</span>
+              <span class="stat-label">Approved</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-num" id="sum-pending">—</span>
+              <span class="stat-label">Pending</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-num" id="sum-total">—</span>
+              <span class="stat-label">All reports</span>
+            </div>
+          </div>
+          <p class="muted" id="sum-meta"></p>
+          <div class="row-actions">
+            <button type="button" class="btn btn-primary btn-small" id="export-csv-btn">Export ALL (CSV)</button>
+            <button type="button" class="btn btn-secondary btn-small" id="export-json-btn">Export ALL (JSON)</button>
+            <button type="button" class="btn btn-secondary btn-small" id="refresh-btn">Refresh</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 id="queue-heading">Reports</h2>
+          <div class="row-actions" style="margin-top:0; margin-bottom:12px;">
+            <select id="status-select" style="min-height:38px; padding:6px 10px; border:1.5px solid var(--border); border-radius:10px; background:var(--surface-input); color:var(--amber-soft);">
+              <option value="all">All statuses</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="duplicate">Duplicate</option>
+              <option value="rejected">Rejected</option>
+              <option value="withdrawn">Withdrawn</option>
+            </select>
+            <input id="route-filter" placeholder="Filter route (e.g. 14)" style="min-height:38px; padding:6px 10px; max-width:170px; border:1.5px solid var(--border); border-radius:10px; background:var(--surface-input); color:var(--amber-soft);">
+          </div>
+          <ul class="report-list" id="queue-list">
+            <li class="muted">No reports loaded yet.</li>
+          </ul>
+        </div>
       </div>
     </div>
   </main>
@@ -62,33 +94,58 @@
       return val || sessionStorage.getItem(TOKEN_KEY) || '';
     }
 
-    const saved = sessionStorage.getItem(TOKEN_KEY);
-    if (saved) $('admin-token').value = saved;
+    async function authedFetch(url, opts = {}) {
+      const token = getToken();
+      return fetch(url, {
+        ...opts,
+        headers: {
+          ...(opts.headers || {}),
+          Authorization: `Bearer ${token}`
+        }
+      });
+    }
 
-    async function loadQueue() {
+    async function loadAll() {
       const token = getToken();
       if (!token) {
         $('admin-status').textContent = 'Enter ADMIN_TOKEN first.';
         return;
       }
-      const status = $('status-select').value;
-      $('admin-status').textContent = `Loading ${status} reports…`;
+      $('admin-status').textContent = 'Loading admin data…';
       try {
-        const res = await fetch(`/api/admin/reports?status=${encodeURIComponent(status)}`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          $('admin-status').textContent = data.error || `Error ${res.status}`;
+        const status = $('status-select').value;
+        const route = $('route-filter').value.trim().toUpperCase();
+        const params = new URLSearchParams({ status });
+        if (route) params.set('route', route);
+
+        const [sumRes, listRes] = await Promise.all([
+          authedFetch('/api/admin/summary'),
+          authedFetch(`/api/admin/reports?${params.toString()}`)
+        ]);
+        const sumData = await sumRes.json();
+        const listData = await listRes.json();
+        if (!sumRes.ok || !listRes.ok) {
+          $('admin-status').textContent = sumData.error || listData.error || 'Unauthorized.';
+          $('admin-workspace').hidden = true;
           return;
         }
-        const reports = data.reports || [];
-        $('queue-heading').textContent = `${status} reports (${reports.length})`;
-        $('admin-status').textContent = `Loaded ${reports.length} ${status} report(s).`;
+
+        $('admin-workspace').hidden = false;
+        $('logout-btn').hidden = false;
+        $('sum-approved').textContent = String(sumData.by_status?.approved ?? 0);
+        $('sum-pending').textContent = String(sumData.by_status?.pending ?? 0);
+        $('sum-total').textContent = String(sumData.total_reports ?? 0);
+        $('sum-meta').textContent =
+          `Duplicates: ${sumData.by_status?.duplicate ?? 0} · Rejected: ${sumData.by_status?.rejected ?? 0} · Withdrawn: ${sumData.by_status?.withdrawn ?? 0} · GTFS stops in DB: ${sumData.stops_in_db ?? 0}`;
+
+        const reports = listData.reports || [];
+        $('queue-heading').textContent = `Reports (${reports.length})`;
+        $('admin-status').textContent = 'Unlocked.';
         if (reports.length === 0) {
-          $('queue-list').innerHTML = `<li class="muted">No ${esc(status)} reports.</li>`;
+          $('queue-list').innerHTML = '<li class="muted">No matching reports.</li>';
           return;
         }
+
         $('queue-list').innerHTML = reports
           .map((r) => {
             const title = [r.route ? `Route ${r.route}` : '', r.stop_name || (r.stop_id ? `Stop ${r.stop_id}` : '')]
@@ -97,13 +154,15 @@
             return `<li class="report-item" style="flex-direction:column;">
               <div>
                 <strong>${esc(title)}</strong> ${r.direction ? `(${esc(r.direction)})` : ''}
-                <div class="muted">${esc(r.occurred_at)} · ${esc(r.behaviour)} · source: ${esc(r.source)}</div>
+                <span class="badge" style="margin-left:6px;">${esc(r.status)}</span>
+                <div class="muted">${esc(r.occurred_at)} · ${esc(r.behaviour)} · ${esc(r.source)}</div>
                 ${r.note ? `<div class="muted">"${esc(r.note)}"</div>` : ''}
               </div>
-              <div class="row-actions" style="margin-top:4px;">
+              <div class="row-actions" style="margin-top:6px;">
                 <button type="button" class="btn btn-primary btn-small" data-act="approve" data-id="${esc(r.id)}">Approve</button>
                 <button type="button" class="btn btn-secondary btn-small" data-act="duplicate" data-id="${esc(r.id)}">Duplicate</button>
-                <button type="button" class="btn btn-danger btn-small" data-act="reject" data-id="${esc(r.id)}">Reject</button>
+                <button type="button" class="btn btn-secondary btn-small" data-act="reject" data-id="${esc(r.id)}">Reject</button>
+                <button type="button" class="btn btn-danger btn-small" data-del="${esc(r.id)}">Delete</button>
               </div>
             </li>`;
           })
@@ -112,31 +171,63 @@
         $('queue-list').querySelectorAll('button[data-act]').forEach((btn) => {
           btn.onclick = () => moderate(btn.dataset.id, btn.dataset.act);
         });
+        $('queue-list').querySelectorAll('button[data-del]').forEach((btn) => {
+          btn.onclick = () => deleteReport(btn.dataset.del);
+        });
       } catch {
-        $('admin-status').textContent = 'Network error loading queue.';
+        $('admin-status').textContent = 'Network error loading admin data.';
       }
     }
 
     async function moderate(id, action) {
-      const token = getToken();
-      const res = await fetch(`/api/admin/reports/${encodeURIComponent(id)}/moderate`, {
+      const res = await authedFetch(`/api/admin/reports/${encodeURIComponent(id)}/moderate`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, reason: `admin_ui_${action}` })
       });
-      if (res.ok) {
-        loadQueue();
-      } else {
-        const data = await res.json().catch(() => ({}));
-        $('admin-status').textContent = data.error || `Failed (${res.status})`;
-      }
+      if (res.ok) loadAll();
     }
 
-    $('load-btn').onclick = loadQueue;
-    $('status-select').onchange = loadQueue;
+    async function deleteReport(id) {
+      if (!confirm('Permanently delete this report from D1?')) return;
+      const res = await authedFetch(`/api/admin/reports/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (res.ok) loadAll();
+    }
+
+    async function downloadExport(format) {
+      const res = await authedFetch(`/api/admin/export.${format}`);
+      if (!res.ok) {
+        $('admin-status').textContent = `Export failed (${res.status}).`;
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `spot-ghost-buses-admin-export.${format}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    const saved = sessionStorage.getItem(TOKEN_KEY);
+    if (saved) {
+      $('admin-token').value = saved;
+      loadAll();
+    }
+
+    $('load-btn').onclick = loadAll;
+    $('refresh-btn').onclick = loadAll;
+    $('status-select').onchange = loadAll;
+    $('route-filter').onchange = loadAll;
+    $('export-csv-btn').onclick = () => downloadExport('csv');
+    $('export-json-btn').onclick = () => downloadExport('json');
+    $('logout-btn').onclick = () => {
+      sessionStorage.removeItem(TOKEN_KEY);
+      $('admin-token').value = '';
+      $('admin-workspace').hidden = true;
+      $('logout-btn').hidden = true;
+      $('admin-status').textContent = 'Locked.';
+    };
   </script>
 </body>
 </html>

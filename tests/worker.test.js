@@ -61,13 +61,29 @@ function createMockDb() {
               .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
           };
         }
-        if (q.includes('FROM reports WHERE status = ? ORDER BY created_at DESC')) {
-          const [status] = this._binds;
-          return {
-            results: reports
-              .filter((r) => r.status === status)
-              .sort((a, b) => b.created_at.localeCompare(a.created_at))
-          };
+        if (q === 'SELECT status, COUNT(*) AS cnt FROM reports GROUP BY status') {
+          const map = {};
+          for (const r of reports) map[r.status] = (map[r.status] || 0) + 1;
+          return { results: Object.entries(map).map(([status, cnt]) => ({ status, cnt })) };
+        }
+        if (q === 'SELECT COUNT(*) AS cnt FROM stops') {
+          return { results: [{ cnt: 0 }] };
+        }
+        if (q.startsWith('SELECT id, occurred_at, created_at, report_mode, route, stop_id, stop_name, direction, behaviour, note, lat_coarse, lon_coarse, source, status FROM reports ORDER BY occurred_at DESC')) {
+          return { results: [...reports].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) };
+        }
+        if (q.includes('FROM reports') && q.includes('ORDER BY created_at DESC LIMIT 200')) {
+          let rows = [...reports];
+          let idx = 0;
+          if (q.includes('status = ?')) {
+            const st = this._binds[idx++];
+            rows = rows.filter((r) => r.status === st);
+          }
+          if (q.includes('route = ?')) {
+            const rt = this._binds[idx++];
+            rows = rows.filter((r) => r.route === rt);
+          }
+          return { results: rows.sort((a, b) => b.created_at.localeCompare(a.created_at)) };
         }
         if (q.startsWith('SELECT COUNT(*) AS total FROM reports WHERE')) {
           const filtered = filterApproved(q, this._binds, reports);
@@ -144,6 +160,20 @@ function createMockDb() {
           const hit = reports.find((r) => r.id === id);
           if (!hit) return { meta: { changes: 0 } };
           hit.status = status;
+          return { meta: { changes: 1 } };
+        }
+        if (q.startsWith('DELETE FROM moderation_log WHERE report_id = ?')) {
+          const [id] = this._binds;
+          for (let i = moderationLog.length - 1; i >= 0; i--) {
+            if (moderationLog[i][0] === id) moderationLog.splice(i, 1);
+          }
+          return { meta: { changes: 1 } };
+        }
+        if (q.startsWith('DELETE FROM reports WHERE id = ?')) {
+          const [id] = this._binds;
+          const idx = reports.findIndex((r) => r.id === id);
+          if (idx === -1) return { meta: { changes: 0 } };
+          reports.splice(idx, 1);
           return { meta: { changes: 1 } };
         }
         if (q.startsWith('DELETE FROM moderation_log WHERE report_id IN')) {
@@ -330,9 +360,43 @@ describe('Cloudflare Worker API', () => {
     );
     expect(approve.status).toBe(200);
 
+    // Admin summary & full export work with token and reject without token
+    expect((await worker.fetch(new Request('https://spotghostbuses.ie/api/admin/summary'), env)).status).toBe(401);
+    const sumRes = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/admin/summary', { headers: { Authorization: 'Bearer secret-admin' } }),
+      env
+    );
+    expect(sumRes.status).toBe(200);
+    const sumJson = await sumRes.json();
+    expect(sumJson.by_status.approved).toBe(1);
+
+    const adminCsv = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/admin/export.csv', { headers: { Authorization: 'Bearer secret-admin' } }),
+      env
+    );
+    expect(adminCsv.status).toBe(200);
+    expect(await adminCsv.text()).toContain(',approved');
+
     const csvRes = await worker.fetch(new Request('https://spotghostbuses.ie/api/export.csv'), env);
     expect(csvRes.status).toBe(200);
     expect(await csvRes.text()).toContain('Rathmines');
+
+    // Admin delete removes test report
+    const delRes = await worker.fetch(
+      new Request(`https://spotghostbuses.ie/api/admin/reports/${created.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer secret-admin' }
+      }),
+      env
+    );
+    expect(delRes.status).toBe(200);
+    const afterDel = await (
+      await worker.fetch(
+        new Request('https://spotghostbuses.ie/api/admin/summary', { headers: { Authorization: 'Bearer secret-admin' } }),
+        env
+      )
+    ).json();
+    expect(afterDel.total_reports).toBe(0);
   });
 
   it('accepts agent one-line submissions and enforces kill-switch and rate limits', async () => {
