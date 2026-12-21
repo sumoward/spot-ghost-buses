@@ -1,11 +1,11 @@
-const CACHE_NAME = 'spot-ghost-buses-v6';
+const CACHE_NAME = 'spot-ghost-buses-v7';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/styles.css',
   '/app.js',
   '/manifest.webmanifest',
-  '/assets/stencil.webp',
+  '/assets/stencil-storm.jpg',
   '/assets/icon-192.png',
   '/assets/icon-512.png',
   '/assets/apple-touch-icon.png'

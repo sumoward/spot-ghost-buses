@@ -1,6 +1,7 @@
 :root {
-  --green: #0a7a42;
-  --green-dark: #07582f;
+  --green: #2b4c6b;
+  --green-dark: #1d354d;
+  --storm-bg: #22313f;
   --cream: #fff8e7;
   --cream-alt: #f5ebd4;
   --ink: #111111;
@@ -21,7 +22,7 @@ body {
   margin: 0;
   padding: 0;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: var(--green);
+  background: var(--storm-bg);
   color: var(--ink);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
@@ -70,8 +71,8 @@ a:focus-visible {
   position: relative;
   min-height: 100svh;
   background:
-    linear-gradient(180deg, rgba(7, 88, 47, 0.25) 0%, rgba(7, 88, 47, 0.05) 55%, rgba(7, 88, 47, 0.25) 100%),
-    url('/assets/stencil.webp') center bottom / cover no-repeat;
+    linear-gradient(180deg, rgba(20, 32, 46, 0.28) 0%, rgba(20, 32, 46, 0.05) 55%, rgba(20, 32, 46, 0.28) 100%),
+    url('/assets/stencil-storm.jpg') center bottom / cover no-repeat;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -175,7 +176,7 @@ a:focus-visible {
 }
 
 .quick-spot {
-  background: rgba(7, 88, 47, 0.32);
+  background: rgba(20, 34, 48, 0.44);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   border: 2px solid rgba(255, 248, 231, 0.72);
@@ -315,7 +316,7 @@ a:focus-visible {
 }
 
 .btn-primary {
-  background: var(--green);
+  background: var(--storm-bg);
   color: var(--white);
 }
 
@@ -501,7 +502,7 @@ a:focus-visible {
 }
 
 .chip.active {
-  background: var(--green);
+  background: var(--storm-bg);
   color: var(--white);
 }
 
@@ -575,7 +576,7 @@ a:focus-visible {
 
 .bar-fill {
   height: 100%;
-  background: var(--green);
+  background: var(--storm-bg);
 }
 
 .report-list {
@@ -636,7 +637,7 @@ a:focus-visible {
 
 /* Post-submit live hourly graph card */
 .submit-graph-card {
-  background: rgba(10, 24, 18, 0.82);
+  background: rgba(15, 25, 36, 0.84);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   border: 2px solid rgba(255, 248, 231, 0.78);
@@ -718,7 +719,7 @@ a:focus-visible {
 }
 
 .hour-chart-sheet .hour-bar {
-  background: var(--green);
+  background: var(--storm-bg);
 }
 
 .hour-chart-sheet .hour-bar.now {

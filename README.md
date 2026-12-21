@@ -2,7 +2,7 @@
 
 One-tap mobile-first PWA and Cloudflare Workers + D1 backend for reporting Dublin "ghost buses" — buses shown on TFI Live or stop displays that vanish or never arrive.
 
-![Green stencil: man with two children in rain, umbrella inside out](public/assets/stencil.svg)
+![Stormy grey-blue stencil: man with two children in rain, umbrella inside out](public/assets/stencil-storm.jpg)
 
 ## Features (Launchable Beta)
 
