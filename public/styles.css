@@ -933,7 +933,7 @@ a:focus-visible {
 .lightning-flash {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 30% 18%, rgba(230, 245, 255, 0.72), rgba(165, 210, 255, 0.28) 50%, rgba(15, 25, 36, 0) 85%);
+  background: radial-gradient(circle at 50% 25%, rgba(235, 248, 255, 0.85), rgba(165, 215, 255, 0.35) 55%, rgba(15, 25, 36, 0) 88%);
   opacity: 0;
 }
 
@@ -941,12 +941,12 @@ a:focus-visible {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 6%;
-  width: min(56vw, 240px);
+  left: 8%;
+  width: min(62vw, 260px);
   height: 100%;
-  color: #eef8ff;
-  fill: #eef8ff;
-  filter: drop-shadow(0 0 10px rgba(175, 225, 255, 0.95)) drop-shadow(0 0 24px rgba(110, 185, 255, 0.75));
+  color: #ffffff;
+  fill: #ffffff;
+  filter: drop-shadow(0 0 12px rgba(210, 240, 255, 1)) drop-shadow(0 0 28px rgba(110, 195, 255, 0.9));
   opacity: 0;
 }
 
@@ -981,6 +981,65 @@ a:focus-visible {
   .lightning-layer.striking .lightning-bolt {
     animation: none;
     opacity: 0;
+  }
+}
+
+/* Desktop / Tablet responsive layout (>= 768px):
+   Keep full-bleed portrait hero on mobile, and prevent 9:16 artwork zoom/crop on wide screens */
+@media (min-width: 768px) {
+  .hero {
+    background:
+      radial-gradient(circle at 72% 45%, rgba(45, 68, 90, 0.45), rgba(14, 22, 31, 0.94) 68%),
+      linear-gradient(135deg, #0e161f 0%, #1b2a38 55%, #223344 100%);
+    padding: 20px 32px 72px;
+    display: grid;
+    grid-template-columns: minmax(340px, 440px) minmax(280px, 380px);
+    grid-template-rows: auto 1fr;
+    column-gap: 44px;
+    row-gap: 16px;
+    justify-content: center;
+    align-content: center;
+    align-items: center;
+  }
+
+  .hero-top {
+    grid-column: 1 / -1;
+    max-width: 864px;
+    margin: 0 auto;
+    align-self: start;
+  }
+
+  .hero-actions {
+    grid-column: 1;
+    grid-row: 2;
+    max-width: 440px;
+    margin: 0;
+  }
+
+  .hero::after {
+    content: '';
+    grid-column: 2;
+    grid-row: 2;
+    width: 100%;
+    max-width: 380px;
+    aspect-ratio: 9 / 15.5;
+    max-height: min(76vh, 640px);
+    border-radius: 22px;
+    border: 1.5px solid var(--border);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    background:
+      linear-gradient(180deg, rgba(11, 18, 26, 0.14) 0%, rgba(11, 18, 26, 0.02) 55%, rgba(11, 18, 26, 0.25) 100%),
+      url('/assets/stencil-storm.jpg') center bottom / cover no-repeat;
+    justify-self: center;
+  }
+
+  .lightning-layer {
+    z-index: 6;
+  }
+
+  .lightning-bolt {
+    left: 54%;
+    width: 260px;
   }
 }
 
