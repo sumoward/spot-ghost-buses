@@ -1,0 +1,1 @@
+Spot Ghost Buses: submit ghost bus reports as GHOST route=14 stop="name" behaviour=disappeared time=ISO8601. See docs/BUILD-SPEC.md for API.
