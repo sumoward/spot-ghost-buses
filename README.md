@@ -22,16 +22,16 @@ FOI records are vital, but they arrive months after the fact. I built **Spot Gho
 
 ## Features
 
-- **Minimal two-field mobile home screen:** Enter **Bus route** (and optional **Stop** + **GPS** toggle), tap **Ghost bus spotted** — timestamp is recorded automatically, with a compact 10-second **Undo** bar that cancels both local and server records.
+- **Minimal two-field mobile home screen:** Enter a bus route or stop and tap **Ghost bus spotted**. The timestamp is recorded automatically. Optional GPS suggests stops on-device without sending your coordinates. A 10-second **Undo** cancels both local and server records.
 - **One codebase for web, iPhone, and Android:** Installable Progressive Web App (tap **Install** in the bottom-left corner), styled in a uniform **Dublin RTPI Amber LED** theme over stormy grey-blue artwork.
-- **All 5,952 Greater Dublin NTA/TFI stops loaded:** Fast SQL-indexed stop search and enrichment in Cloudflare D1.
+- **GTFS-backed stop search:** Supports the 5,952-stop Greater Dublin NTA/TFI feed for stop search and enrichment in Cloudflare D1.
 - **Menu drawer for secondary tools:**
   - **Earlier / Details:** quick time presets (`30 mins ago`, `This morning`, `Yesterday evening`, or custom date/time), direction, behaviour, note, and **1-tap Usual Journey** shortcut.
-  - **Public Tally & Dashboard:** live tallies by stop, route, hour of day (Dublin time), and behaviour, plus CC BY 4.0 CSV/JSON downloads.
+  - **Public Tally & Dashboard:** all-time tallies by stop, route, and behaviour, a 30-day breakdown by hour of day (Dublin time), and paginated CC BY 4.0 CSV/JSON downloads.
   - **My Reports & Offline Outbox:** saves locally if signal drops at the stop and syncs automatically when you reconnect.
   - **Evidence & Privacy:** plain-English GDPR policy ([/privacy.html](public/privacy.html)) and FOI archive summary.
-- **Privacy & moderation controls:** No accounts, no tracking cookies, optional ~100 m coarse GPS rounding, salted SHA-256 IP hashes, per-IP rate limiting, duplicate-window flagging, profanity/link moderation queue (`/admin.html` behind Cloudflare Access), optional Cloudflare Turnstile, emergency kill-switch, and 90-day retention purge cron.
-- **AI / open-data friendly:** Supports one-line `GHOST route=14 stop="…" behaviour=disappeared` via `/api/agent` and `/llms.txt`.
+- **Privacy & moderation controls:** No accounts, no tracking cookies, on-device GPS stop suggestions, salted IP hashes, per-IP rate limiting, duplicate-window flagging, profanity/link moderation queue (`/admin`, `/admin.html`, and `/api/admin/*` behind Cloudflare Access), optional Cloudflare Turnstile, emergency kill-switch, and a 90-day retention purge.
+- **AI / open-data friendly:** Supports one-line `GHOST route=14 stop="…" behaviour=disappeared` via `/api/agent` and `/llms.txt` (when Turnstile is enabled, unverified external agent posts queue as `pending` under a stricter rate limit unless authorized via optional `AGENT_API_KEY`).
 
 ---
 
@@ -40,7 +40,7 @@ FOI records are vital, but they arrive months after the fact. I built **Spot Gho
 ### Running locally
 
 ```bash
-npm install
+npm ci
 npm run db:migrate:local
 npm run dev
 ```
@@ -62,11 +62,12 @@ npm test
    ```bash
    npx wrangler secret put IP_HASH_SALT
    npx wrangler secret put ADMIN_TOKEN
-   # Optional Turnstile bot check:
+   # Optional Turnstile bot check: also set TURNSTILE_SITE_KEY and TURNSTILE_HOSTNAME in the production variables.
    npx wrangler secret put TURNSTILE_SECRET_KEY
    ```
 6. Deploy the Worker + static PWA assets: `npm run deploy`
-7. Bind custom domains in Cloudflare Workers & Pages → Custom Domains (e.g. `spotghostbuses.com` primary, with `spotghostbuses.ie` redirecting to it), and protect `/admin.html` and `/api/admin/*` behind Cloudflare Zero Trust Access.
+7. Bind custom domains in Cloudflare Workers & Pages → Custom Domains (e.g. `spotghostbuses.com` primary, with `spotghostbuses.ie` redirecting to it). Protect `/admin`, `/admin.html`, and `/api/admin/*` on every hostname with Cloudflare Zero Trust Access, disable bypass hostnames/previews, and set `REQUIRE_ACCESS_IDENTITY=true`. Keep `ADMIN_TOKEN` configured: the Worker requires both the gateway-provided identity header and the bearer in this mode.
+8. Set `REQUIRE_IP_HASH_SALT=true` and `REQUIRE_TURNSTILE_CONFIG=true` in production. When separating existing device and IP salts, first put the current `IP_HASH_SALT` value into `DEVICE_HASH_SALT` before rotating the IP salt, so existing device identities remain valid.
 
 ### Refreshing Dublin stops from NTA/TFI GTFS
 

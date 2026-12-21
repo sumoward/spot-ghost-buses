@@ -1,5 +1,7 @@
 // Spot Ghost Buses — mobile-first installable PWA client
 
+import { createOutbox } from './outbox.js';
+
 const QUICK_ROUTES = ['14', '15', '16', '27', '39A', '46A', '74', '145', 'C1', 'E2', 'S6'];
 
 const SEED_ROUTES = [
@@ -43,11 +45,7 @@ const BEHAVIOUR_LABELS = {
   drove_past_full: 'Drove past full'
 };
 
-const STORAGE_KEYS = {
-  deviceToken: 'sgb_device_token',
-  usual: 'sgb_usual_journey',
-  reports: 'sgb_my_reports'
-};
+const USUAL_KEY = 'sgb_usual_journey';
 
 const $ = (id) => document.getElementById(id);
 
@@ -68,14 +66,24 @@ function saveJson(key, val) {
   }
 }
 
-function getDeviceToken() {
-  let token = localStorage.getItem(STORAGE_KEYS.deviceToken);
-  if (!token) {
-    token = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    localStorage.setItem(STORAGE_KEYS.deviceToken, token);
+const outbox = createOutbox({
+  indexedDB: window.indexedDB,
+  newId: () => crypto.randomUUID(),
+  readLegacy: () => {
+    const rawReports = localStorage.getItem('sgb_my_reports');
+    return {
+      rawReports,
+      deviceToken: localStorage.getItem('sgb_device_token'),
+      reports: rawReports ? JSON.parse(rawReports) : []
+    };
+  },
+  clearLegacy: ({ rawReports }, deviceToken) => {
+    if (!localStorage.getItem('sgb_device_token')) localStorage.setItem('sgb_device_token', deviceToken);
+    if (localStorage.getItem('sgb_my_reports') !== rawReports) return;
+    localStorage.removeItem('sgb_my_reports');
   }
-  return token;
-}
+});
+const reportChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sgb-reports') : null;
 
 function haversineMeters(lat1, lon1, lat2, lon2) {
   const R = 6371000;
@@ -88,13 +96,19 @@ function haversineMeters(lat1, lon1, lat2, lon2) {
   return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
-function roundCoarse(val) {
-  return Math.round(Number(val) * 1000) / 1000;
-}
-
 function toDatetimeLocalValue(date) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function reportIncidentTime(mode, when, originalReport) {
+  const originalTime = originalReport?.occurred_at;
+  if (mode === 'now') {
+    return (originalReport?.report_mode === 'now' && originalTime) || new Date().toISOString();
+  }
+  if (originalTime && when === toDatetimeLocalValue(new Date(originalTime))) return originalTime;
+  const date = new Date(when);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 function escapeHtml(str) {
@@ -110,7 +124,8 @@ function formatTime(iso) {
   try {
     return new Intl.DateTimeFormat('en-IE', {
       dateStyle: 'short',
-      timeStyle: 'short'
+    timeStyle: 'short',
+    timeZone: 'Europe/Dublin'
     }).format(new Date(iso));
   } catch {
     return iso;
@@ -205,8 +220,8 @@ function renderQuickStopHint(raw) {
   }
 }
 
-let myReports = loadJson(STORAGE_KEYS.reports, []);
-let usualJourney = loadJson(STORAGE_KEYS.usual, null);
+let myReports = [];
+let usualJourney = loadJson(USUAL_KEY, null);
 let undoTimer = null;
 let toastHideTimer = null;
 let lastSubmittedLocalId = null;
@@ -215,19 +230,26 @@ let turnstileSiteKey = '';
 let turnstileToken = '';
 let turnstileWidgetId = null;
 let turnstileInitPromise = null;
+let turnstileReady = false;
+let turnstileExecuting = false;
 let isSubmitting = false;
+let syncing = false;
+let syncTimer;
+let editingReport = null;
 let stopSearchTimer = null;
 let dynamicStops = [];
 let routeLightningTimer = null;
 let lastLightningRoute = '';
 let lastLightningAt = 0;
 let gpsEnabled = false;
+let gpsRequest = 0;
 
 function triggerLightningStrike({ force = false } = {}) {
   const layer = $('lightning-layer');
   if (!layer) return;
   const now = Date.now();
   if (!force && now - lastLightningAt < 500) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   lastLightningAt = now;
   layer.classList.remove('striking');
   // Force reflow so rapid re-triggers replay cleanly
@@ -277,36 +299,7 @@ function showToast(message, { isError = false, undoLocalId = null } = {}) {
 
 async function handleUndo() {
   if (!lastSubmittedLocalId) return;
-  const idx = myReports.findIndex((r) => r.local_id === lastSubmittedLocalId);
-  if (idx === -1) return;
-
-  const target = myReports[idx];
-  if (target.server_id) {
-    if (!navigator.onLine) {
-      showToast('Offline — cannot undo an already-synced report until you reconnect.', { isError: true });
-      return;
-    }
-    try {
-      const res = await fetch(`/api/reports/${encodeURIComponent(target.server_id)}`, {
-        method: 'DELETE',
-        headers: { 'X-Device-Token': getDeviceToken() }
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        showToast(data.error || 'Could not undo report on server.', { isError: true });
-        return;
-      }
-    } catch {
-      showToast('Connection failed — report was not undone on server. Try again.', { isError: true });
-      return;
-    }
-  }
-
-  myReports = myReports.filter((r) => r.local_id !== target.local_id);
-  saveJson(STORAGE_KEYS.reports, myReports);
-  renderMyReports();
-  showToast('Report undone.');
-  refreshPublicTally();
+  await cancelReport(lastSubmittedLocalId);
 }
 
 // --- Tabs ---
@@ -317,6 +310,7 @@ function switchTab(tabName) {
     const panel = $(`panel-${name}`);
     const active = name === tabName;
     btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
     panel.hidden = !active;
   }
   if (tabName === 'tally') {
@@ -327,7 +321,7 @@ function switchTab(tabName) {
 }
 
 // --- Report Mode (Now vs Later) ---
-function setReportMode(mode, { scrollToForm = false, autoGps = false } = {}) {
+function setReportMode(mode) {
   const isLater = mode === 'later';
   $('report-mode').value = isLater ? 'later' : 'now';
   $('mode-now-btn').className = `btn btn-small ${isLater ? 'btn-secondary' : 'btn-primary'}`;
@@ -350,13 +344,11 @@ function setReportMode(mode, { scrollToForm = false, autoGps = false } = {}) {
     $('form-subtext').textContent = 'Enter the bus stop number and tap Ghost bus spotted — timestamp is recorded automatically. Route and extra details are optional.';
   }
 
+  if (editingReport) {
+    $('form-heading').textContent = 'Edit your saved report';
+    $('form-subtext').textContent = 'Keep the original incident time or change the report mode or date.';
+  }
   switchTab('report');
-  if (scrollToForm) {
-    $('panel-report').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-  if (autoGps && !isLater) {
-    requestLocation();
-  }
 }
 
 // --- GPS Toggle (coarse location only — never overwrites route or stop) ---
@@ -364,6 +356,7 @@ function updateGpsUi(state, message = '') {
   const quickBtn = $('quick-gps-btn');
   const formBtn = $('gps-btn');
   const status = $('gps-status');
+  const quickStatus = $('quick-gps-status');
   const isOn = state === 'on';
   const isLoading = state === 'loading';
 
@@ -382,13 +375,13 @@ function updateGpsUi(state, message = '') {
   if (status) {
     status.textContent = message;
   }
+  if (quickStatus) quickStatus.textContent = message;
 }
 
 function setGpsOff({ announce = false } = {}) {
   gpsEnabled = false;
-  $('lat-coarse').value = '';
-  $('lon-coarse').value = '';
-  if ($('nearby-stops')) $('nearby-stops').innerHTML = '';
+  gpsRequest++;
+  for (const id of ['nearby-stops', 'quick-nearby-stops']) $(id).replaceChildren();
   updateGpsUi('off', '');
   if (announce) showToast('GPS turned off.');
 }
@@ -409,20 +402,24 @@ function requestLocation() {
   }
 
   updateGpsUi('loading', 'Turning GPS on…');
+  const request = ++gpsRequest;
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      const lat = roundCoarse(pos.coords.latitude);
-      const lon = roundCoarse(pos.coords.longitude);
-      $('lat-coarse').value = String(lat);
-      $('lon-coarse').value = String(lon);
+      if (request !== gpsRequest) return;
+      const { latitude, longitude } = pos.coords;
+      const stops = [...new Map([...SEED_STOPS, ...dynamicStops].map(stop => [stop.stop_code || stop.stop_id, stop])).values()]
+        .filter(stop => Number.isFinite(stop.lat) && Number.isFinite(stop.lon))
+        .map(stop => ({ ...stop, distance_m: haversineMeters(latitude, longitude, stop.lat, stop.lon) }))
+        .filter(stop => stop.distance_m <= 1500)
+        .sort((a, b) => a.distance_m - b.distance_m).slice(0, 3);
       gpsEnabled = true;
-      updateGpsUi('on', 'GPS on — coarse location (~100m) will be attached.');
-      showToast('GPS on — coarse location (~100m) attached.');
+      updateGpsUi('on', stops.length ? 'Nearby stops from this device. Your GPS location is not shared.' :
+        'No nearby stops in this device’s catalogue. You can still enter a stop manually.');
+      for (const id of ['nearby-stops', 'quick-nearby-stops']) renderNearbyStops($(id), stops);
     },
     () => {
+      if (request !== gpsRequest) return;
       gpsEnabled = false;
-      $('lat-coarse').value = '';
-      $('lon-coarse').value = '';
       updateGpsUi('off', 'Location not shared.');
       showToast('Location permission not granted.', { isError: true });
     },
@@ -431,17 +428,17 @@ function requestLocation() {
 }
 
 function selectStop(stop) {
+  const stopId = stop.stop_code || stop.stop_id || '';
   $('stop-name').value = stop.stop_name;
-  $('stop-id').value = stop.stop_id || '';
+  $('stop-id').value = stopId;
   if ($('quick-stop')) {
-    $('quick-stop').value = stop.stop_id || stop.stop_name;
+    $('quick-stop').value = stopId || stop.stop_name;
     renderQuickStopHint($('quick-stop').value);
   }
 }
 
-function renderNearbyStops(stops) {
-  const row = $('nearby-stops');
-  row.innerHTML = '';
+function renderNearbyStops(row, stops) {
+  row.replaceChildren();
   for (const stop of stops) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -550,7 +547,7 @@ function saveUsualFromValues(values) {
     stop_name: resolved?.stop_name || '',
     direction: (values.direction || '').trim()
   };
-  saveJson(STORAGE_KEYS.usual, usualJourney);
+  saveJson(USUAL_KEY, usualJourney);
   renderUsualJourney();
   showToast(`Saved usual: ${formatReportTitle(usualJourney)}.`);
 }
@@ -585,6 +582,11 @@ function renderHourChart(container, byHour = []) {
   });
   const maxCount = Math.max(1, ...hours.map((h) => h.count));
   const nowHour = getCurrentDublinHour();
+  $('tally-hour-values').replaceChildren(...hours.map(({ hour, count }) => {
+    const item = document.createElement('li');
+    item.textContent = `${String(hour).padStart(2, '0')}:00 — ${count}`;
+    return item;
+  }));
   container.innerHTML = hours
     .map((h) => {
       const pct = h.count > 0 ? Math.max(14, Math.round((h.count / maxCount) * 100)) : 5;
@@ -599,73 +601,48 @@ function renderHourChart(container, byHour = []) {
 }
 
 // --- Submission & Offline Outbox ---
-async function submitReport(payload) {
-  if (isSubmitting) return;
+async function reloadReports({ notify = false } = {}) {
+  myReports = await outbox.list();
+  renderMyReports();
+  if (notify) reportChannel?.postMessage('updated');
+}
+
+function reportStorageError() {
+  showToast('Report storage is unavailable on this device. Your report may not have been saved.', { isError: true });
+}
+
+async function submitReport(payload, editId = null) {
+  if (isSubmitting) return false;
   setSubmittingState(true);
   try {
-    const localRecord = {
-      local_id: crypto.randomUUID ? crypto.randomUUID() : `local-${Date.now()}`,
+    const record = {
+      local_id: editId || crypto.randomUUID(),
       server_id: null,
       synced: false,
-      status: 'queued',
       created_at: new Date().toISOString(),
       ...payload
     };
-
-    myReports.unshift(localRecord);
-    saveJson(STORAGE_KEYS.reports, myReports);
-    renderMyReports();
-
-    if (!navigator.onLine) {
-      showToast('Saved offline — will sync automatically when you reconnect.', {
-        undoLocalId: localRecord.local_id
-      });
-      return;
-    }
-
-    const result = await sendToServer(localRecord);
-    if (result.ok) {
-      localRecord.synced = true;
-      localRecord.server_id = result.id;
-      localRecord.status = result.status;
-      saveJson(STORAGE_KEYS.reports, myReports);
-      renderMyReports();
-
-      const title = formatReportTitle(localRecord);
-      const stamp = formatTime(localRecord.occurred_at);
-      const msg =
-        result.status === 'duplicate'
-          ? `Logged ${title} at ${stamp} (flagged as recent duplicate).`
-          : result.status === 'pending'
-            ? `Logged ${title} at ${stamp} (queued for moderation).`
-            : `Ghost bus spotted — ${title} (${stamp})!`;
-
-      showToast(msg, { undoLocalId: localRecord.local_id });
-      refreshPublicTally();
-    } else if (result.networkError) {
-      showToast('Saved on your phone — queued to sync when connection returns.', {
-        undoLocalId: localRecord.local_id
-      });
-    } else {
-      // Validation or rate-limit rejection from server: remove failed item from outbox
-      myReports = myReports.filter((r) => r.local_id !== localRecord.local_id);
-      saveJson(STORAGE_KEYS.reports, myReports);
-      renderMyReports();
-      showToast(result.error || 'Could not submit report.', { isError: true });
-    }
+    await outbox.put(record);
+    await reloadReports({ notify: true });
+    showToast(navigator.onLine ? 'Report saved on this device — sending…' :
+      'Saved offline — will sync when you reconnect.', { undoLocalId: record.local_id });
+    void syncOutbox({ feedbackId: record.local_id, retryChallenge: true });
+    return true;
+  } catch {
+    reportStorageError();
+    return false;
   } finally {
     setSubmittingState(false);
   }
 }
 
-async function sendToServer(record) {
+async function sendToServer(record, deviceToken) {
+  const token = turnstileToken;
   try {
     const res = await fetch('/api/reports', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Device-Token': getDeviceToken()
-      },
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+      signal: AbortSignal.timeout(15000),
       body: JSON.stringify({
         client_id: record.local_id,
         report_mode: record.report_mode,
@@ -676,129 +653,243 @@ async function sendToServer(record) {
         direction: record.direction || '',
         behaviour: record.behaviour,
         note: record.note || '',
-        lat_coarse: record.report_mode === 'now' ? (record.lat_coarse ?? null) : null,
-        lon_coarse: record.report_mode === 'now' ? (record.lon_coarse ?? null) : null,
         source: record.source || 'pwa',
-        device_token: getDeviceToken(),
-        turnstile_token: turnstileToken || undefined
+        turnstile_token: token || undefined
       })
     });
     const data = await res.json().catch(() => ({}));
-    resetTurnstile();
-    if (!res.ok) {
-      return { ok: false, networkError: res.status >= 500, error: data.error || `Error ${res.status}` };
+    if (res.ok && data.ok && data.id) {
+      return { ok: true, id: data.id, status: data.status, createdAt: data.created_at };
     }
-    return { ok: true, id: data.id, status: data.status };
+    const delay = Number(res.headers.get('Retry-After'));
+    return {
+      ok: false,
+      challenge: res.status === 403 && data.code === 'turnstile',
+      retry: res.status === 429 || res.status >= 500 || res.ok,
+      delay: delay > 0 ? Math.min(delay, 86400) * 1000 : null,
+      error: data.error || `Server error (${res.status}). Report kept on this device.`
+    };
   } catch {
-    return { ok: false, networkError: true, error: 'Network error' };
+    return { ok: false, retry: true, error: 'Connection unavailable. Report kept on this device.' };
+  } finally {
+    if (token) resetTurnstile();
   }
 }
 
 function resetTurnstile() {
   turnstileToken = '';
-  if (turnstileWidgetId !== null && window.turnstile) {
-    try {
-      window.turnstile.reset(turnstileWidgetId);
-    } catch {
-      // Ignore widget reset errors
-    }
+  turnstileExecuting = false;
+  if (turnstileWidgetId !== null) {
+    try { window.turnstile?.reset(turnstileWidgetId); } catch {}
   }
+}
+
+function loadTurnstileScript() {
+  if (window.turnstile) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.async = true;
+    const finish = (error) => {
+      clearTimeout(timeout);
+      if (error) {
+        script.remove();
+        reject(error);
+      } else resolve();
+    };
+    const timeout = setTimeout(() => finish(new Error('Bot check timed out.')), 10000);
+    script.onload = () => finish();
+    script.onerror = () => finish(new Error('Could not load bot check.'));
+    document.head.appendChild(script);
+  });
 }
 
 async function initTurnstile() {
+  if (turnstileReady) return true;
   if (turnstileInitPromise) return turnstileInitPromise;
+  if (!navigator.onLine) return false;
   turnstileInitPromise = (async () => {
-    try {
-      const res = await fetch('/api/health');
-      if (!res.ok) return;
-      const data = await res.json();
-      turnstileSiteKey = String(data.turnstile_site_key || '').trim();
-      if (!turnstileSiteKey) return;
-
-      const bar = $('turnstile-bar');
-      const container = $('turnstile-container');
-      if (bar) bar.hidden = false;
-      if (container) container.hidden = false;
-
-      const renderWidget = () => {
-        if (!window.turnstile || turnstileWidgetId !== null) return;
-        turnstileWidgetId = window.turnstile.render(container, {
-          sitekey: turnstileSiteKey,
-          callback: (token) => {
-            turnstileToken = token;
-          },
-          'expired-callback': () => {
-            turnstileToken = '';
-          }
-        });
-      };
-
-      if (window.turnstile) {
-        renderWidget();
-        return;
-      }
-
-      if (!document.querySelector('script[data-turnstile-script]')) {
-        const script = document.createElement('script');
-        script.dataset.turnstileScript = 'true';
-        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-        script.async = true;
-        script.defer = true;
-        script.onload = renderWidget;
-        document.head.appendChild(script);
-      }
-    } catch {
-      // Allow retry when connection returns
-      turnstileInitPromise = null;
+    const res = await fetch('/api/health', { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error('Unable to check bot-check configuration.');
+    const data = await res.json();
+    turnstileSiteKey = String(data.turnstile_site_key || '').trim();
+    if (turnstileSiteKey) {
+      await loadTurnstileScript();
+      $('turnstile-bar').hidden = false;
+      turnstileWidgetId = window.turnstile.render($('turnstile-container'), {
+        sitekey: turnstileSiteKey,
+        action: data.turnstile_action || 'report',
+        execution: 'execute',
+        callback: token => {
+          turnstileToken = token;
+          turnstileExecuting = false;
+          queueMicrotask(() => void syncOutbox());
+        },
+        'expired-callback': () => { turnstileToken = ''; turnstileExecuting = false; },
+        'error-callback': () => {
+          turnstileToken = '';
+          turnstileExecuting = false;
+          showToast('Bot check unavailable. Your report is saved; try Sync queued again.', { isError: true });
+        }
+      });
     }
-  })();
+    turnstileReady = true;
+    return true;
+  })().catch(() => false).finally(() => {
+    turnstileInitPromise = null;
+  });
   return turnstileInitPromise;
 }
 
-async function syncOutbox({ silent = false } = {}) {
-  const queued = myReports.filter((r) => !r.synced);
-  if (queued.length === 0) {
-    if (!silent) showToast('All your reports are already synced.');
+function executeTurnstile() {
+  if (!turnstileExecuting && !turnstileToken) {
+    turnstileExecuting = true;
+    window.turnstile.execute(turnstileWidgetId);
+  }
+}
+
+async function cancelReport(id) {
+  try {
+    const remaining = await outbox.change(id, record => record.server_id || record.delivery === 'sending' || record.uncertain
+      ? { ...record, cancel_requested: true, retry_at: 0, error: '' }
+      : null);
+    await reloadReports({ notify: true });
+    showToast(remaining ? 'Undo requested — waiting for server confirmation.' : 'Report undone.');
+    if (remaining) void syncOutbox({ feedbackId: id });
+  } catch {
+    reportStorageError();
+  }
+}
+
+async function completeCancellation(record, deviceToken) {
+  const pending = !record.server_id;
+  let res;
+  try {
+    res = await fetch(`/api/reports/${encodeURIComponent(record.server_id || record.local_id)}${pending ? '?pending=1' : ''}`, {
+      method: 'DELETE',
+      headers: { 'X-Device-Token': deviceToken },
+      signal: AbortSignal.timeout(15000)
+    });
+  } catch {
+    // Keep the request queued for the next connection.
+  }
+  if (res?.ok || (!pending && res?.status === 404)) {
+    await outbox.change(record.local_id, () => null);
+    showToast('Report undone.');
+    refreshPublicTally();
+  } else if (res && res.status < 500 && res.status !== 429 && res.status !== 404) {
+    const data = await res.json().catch(() => ({}));
+    await outbox.change(record.local_id, current => ({
+      ...current, cancel_requested: false, delivery: 'cancel_failed', error: data.error || 'Could not withdraw report.'
+    }));
+    showToast(data.error || 'Could not withdraw report.', { isError: true });
+  } else {
+    await outbox.change(record.local_id, current => ({ ...current, retry_at: Date.now() + 30000 }));
+  }
+}
+
+async function drainOutbox({ silent, feedbackId, retryChallenge }) {
+  const { deviceToken } = await outbox.ready();
+  let entries = await outbox.list();
+  if (!navigator.onLine) {
+    if (!silent) showToast('Still offline — your reports are saved.', { isError: true });
     return;
   }
-  if (!navigator.onLine) {
-    if (!silent) showToast('Still offline — will sync once signal returns.', { isError: true });
+  for (const item of entries) {
+    if (item.cancel_requested && !(item.retry_at > Date.now())) await completeCancellation(item, deviceToken);
+  }
+
+  entries = (await outbox.list()).reverse();
+  const queued = entries.filter(item => !item.cancel_requested && !item.synced &&
+    !['failed', 'cancel_failed'].includes(item.delivery) && !(item.retry_at > Date.now()));
+  if (!queued.length) {
+    if (!silent) showToast(entries.some(item => item.retry_at > Date.now()) ?
+      'Reports are saved and waiting to retry.' : 'No reports ready to sync.');
+    return;
+  }
+  if (!await initTurnstile()) {
+    if (!silent || feedbackId) showToast('Could not check the connection. Your report is saved and will retry.', {
+      isError: true, undoLocalId: feedbackId
+    });
     return;
   }
 
-  let syncedCount = 0;
-  let waitingForTurnstile = false;
+  let sent = 0;
   for (const item of queued) {
+    if (item.delivery === 'challenge' && !retryChallenge && !turnstileToken) continue;
     if (turnstileSiteKey && !turnstileToken) {
-      waitingForTurnstile = true;
+      executeTurnstile();
+      if (!silent || feedbackId) showToast('Report saved. Complete the bot check to send it.', {
+        undoLocalId: feedbackId
+      });
       break;
     }
-    const res = await sendToServer(item);
-    if (res.ok) {
-      item.synced = true;
-      item.server_id = res.id;
-      item.status = res.status;
-      syncedCount++;
+    if (!navigator.onLine) break;
+    const claimed = await outbox.change(item.local_id, current => current.cancel_requested || current.synced
+      ? current : { ...current, delivery: 'sending' });
+    if (!claimed || claimed.cancel_requested || claimed.synced) continue;
+    const result = await sendToServer(claimed, deviceToken);
+    const saved = await outbox.change(item.local_id, current => {
+      if (result.ok) return {
+        ...current, synced: true, server_id: result.id, status: result.status, delivery: null,
+        retry_at: 0, error: '', uncertain: false, synced_at: result.createdAt || new Date().toISOString()
+      };
+      const attempts = (current.attempts || 0) + 1;
+      return {
+        ...current, attempts, error: result.error, uncertain: result.retry || current.uncertain,
+        delivery: result.challenge ? 'challenge' : result.retry ? 'retry' : 'failed',
+        retry_at: result.retry ? Date.now() + (result.delay || Math.min(300000, 3000 * 2 ** attempts)) : 0
+      };
+    });
+    if (saved?.cancel_requested) {
+      await completeCancellation(saved, deviceToken);
+    } else if (result.ok) {
+      sent++;
+      if (item.local_id === feedbackId && lastSubmittedLocalId === feedbackId) {
+        showToast(`Logged ${formatReportTitle(item)}${result.status === 'approved' ? '' : ` (${result.status})`}.`, {
+          undoLocalId: item.local_id
+        });
+      }
+    } else if (!silent || item.local_id === feedbackId) {
+      showToast(result.error, { isError: true, undoLocalId: item.local_id === feedbackId ? feedbackId : null });
     }
+    if (result.challenge || result.retry) break;
   }
-  saveJson(STORAGE_KEYS.reports, myReports);
-  renderMyReports();
-  if (syncedCount > 0) {
+  if (sent) {
     refreshPublicTally();
-    if (!silent) {
-      const remaining = myReports.filter((r) => !r.synced).length;
-      const suffix = waitingForTurnstile && remaining > 0 ? ` Complete the bot check to sync ${remaining} remaining.` : '';
-      showToast(`Synced ${syncedCount} queued report${syncedCount === 1 ? '' : 's'}.${suffix}`);
+    if (!silent) showToast(`Synced ${sent} report${sent === 1 ? '' : 's'}.`);
+  }
+}
+
+async function syncOutbox({ silent = true, feedbackId = null, retryChallenge = !silent } = {}) {
+  if (syncing) return;
+  syncing = true;
+  clearTimeout(syncTimer);
+  try {
+    const drain = () => drainOutbox({ silent, feedbackId, retryChallenge });
+    if (navigator.locks) await navigator.locks.request('sgb-outbox-sync', drain);
+    else await drain();
+    await reloadReports({ notify: true });
+    if (navigator.onLine) {
+      const unresolved = myReports.filter(item => item.cancel_requested ||
+        (!item.synced && !['failed', 'challenge', 'cancel_failed'].includes(item.delivery)));
+      if (unresolved.length && !turnstileExecuting) {
+        const next = Math.min(...unresolved.map(item => item.retry_at || Date.now() + (turnstileToken ? 100 : 15000)));
+        syncTimer = setTimeout(syncOutbox, Math.max(100, next - Date.now()));
+      }
     }
-  } else if (waitingForTurnstile && !silent) {
-    showToast('Complete the bot check on the Report tab, then tap Sync queued.', { isError: true });
+  } catch {
+    reportStorageError();
+  } finally {
+    syncing = false;
   }
 }
 
 // --- Render My Reports ---
 function renderMyReports() {
   const list = $('my-reports-list');
-  const queuedCount = myReports.filter((r) => !r.synced).length;
+  const queuedCount = myReports.filter(r => r.cancel_requested ||
+    (!r.synced && !['failed', 'cancel_failed'].includes(r.delivery))).length;
   $('outbox-count').textContent = String(queuedCount);
 
   if (myReports.length === 0) {
@@ -808,26 +899,61 @@ function renderMyReports() {
 
   list.innerHTML = myReports
     .map((r) => {
-      const badgeClass = r.synced ? 'synced' : 'queued';
-      const badgeText = r.synced ? r.status || 'synced' : 'queued offline';
+      const badgeClass = r.synced && !r.cancel_requested ? 'synced' : 'queued';
+      const badgeText = r.cancel_requested ? 'withdrawal queued' :
+        ({ failed: 'needs editing', challenge: 'needs bot check', sending: 'sending', retry: 'waiting to retry',
+          cancel_failed: 'withdrawal failed' }[r.delivery] ?? (r.synced ? r.status || 'synced' : 'queued'));
+      const canWithdraw = r.synced && !r.cancel_requested && Date.now() - Date.parse(r.synced_at || r.created_at) < 300000;
       return `<li class="report-item">
         <div>
           <strong>${escapeHtml(formatReportTitle(r))}</strong>
           <div class="muted">${escapeHtml(formatTime(r.occurred_at))} · ${escapeHtml(BEHAVIOUR_LABELS[r.behaviour] || r.behaviour)}</div>
           ${r.note ? `<div class="muted">"${escapeHtml(r.note)}"</div>` : ''}
           <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+          ${r.error ? `<div class="muted">${escapeHtml(r.error)}</div>` : ''}
         </div>
-        <button type="button" class="btn btn-secondary btn-small" data-delete-id="${escapeHtml(r.local_id)}">Delete</button>
+        <div class="row-actions">
+          ${r.delivery === 'failed' ? `<button type="button" class="btn btn-secondary btn-small" data-edit-id="${escapeHtml(r.local_id)}">Edit report</button>` : ''}
+          ${canWithdraw ? `<button type="button" class="btn btn-secondary btn-small" data-withdraw-id="${escapeHtml(r.local_id)}">Withdraw report</button>` : ''}
+          ${!r.cancel_requested ? `<button type="button" class="btn btn-secondary btn-small" data-delete-id="${escapeHtml(r.local_id)}">${r.synced ? 'Remove local copy' : 'Cancel report'}</button>` : ''}
+        </div>
       </li>`;
     })
     .join('');
 
   list.querySelectorAll('[data-delete-id]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       const id = btn.getAttribute('data-delete-id');
-      myReports = myReports.filter((r) => r.local_id !== id);
-      saveJson(STORAGE_KEYS.reports, myReports);
-      renderMyReports();
+      const report = myReports.find(r => r.local_id === id);
+      if (!report?.synced) return cancelReport(id);
+      try {
+        await outbox.change(id, current => current.cancel_requested ? current : null);
+        await reloadReports({ notify: true });
+      } catch {
+        reportStorageError();
+      }
+    };
+  });
+  list.querySelectorAll('[data-withdraw-id]').forEach(btn => {
+    btn.onclick = () => cancelReport(btn.dataset.withdrawId);
+  });
+  list.querySelectorAll('[data-edit-id]').forEach(btn => {
+    btn.onclick = () => {
+      const report = myReports.find(r => r.local_id === btn.dataset.editId);
+      if (!report) return;
+      editingReport = report;
+      openMenu('report');
+      $('occurred-at').value = toDatetimeLocalValue(new Date(report.occurred_at));
+      setReportMode(report.report_mode);
+      setRouteValue(report.route);
+      $('stop-name').value = report.stop_id || report.stop_name || '';
+      $('stop-name').dispatchEvent(new Event('input'));
+      $('direction').value = report.direction;
+      $('behaviour').value = report.behaviour;
+      $('note').value = report.note;
+      $('extra-details').open = true;
+      $('route').focus();
+      showToast('Edit the saved report, then submit it again.');
     };
   });
 }
@@ -882,7 +1008,7 @@ async function refreshPublicTally() {
             (s) => `<li class="bar-item" style="grid-template-columns: 140px 1fr 44px;">
               <span>${escapeHtml(s.stop)}</span>
               <div class="bar-track"><div class="bar-fill" style="width:${Math.round((s.count / maxStop) * 100)}%"></div></div>
-              <span>${s.count}</span>
+              <span>${Number(s.count) || 0}</span>
             </li>`
           )
           .join('');
@@ -901,7 +1027,7 @@ async function refreshPublicTally() {
           (r) => `<li class="bar-item">
             <span>Route ${escapeHtml(r.route)}</span>
             <div class="bar-track"><div class="bar-fill" style="width:${Math.round((r.count / maxRoute) * 100)}%"></div></div>
-            <span>${r.count}</span>
+            <span>${Number(r.count) || 0}</span>
           </li>`
         )
         .join('');
@@ -917,7 +1043,7 @@ async function refreshPublicTally() {
         (b) => `<li class="bar-item" style="grid-template-columns: 140px 1fr 44px;">
           <span>${escapeHtml(b.label)}</span>
           <div class="bar-track"><div class="bar-fill" style="width:${Math.round((b.count / maxBeh) * 100)}%"></div></div>
-          <span>${b.count}</span>
+          <span>${Number(b.count) || 0}</span>
         </li>`
       )
       .join('');
@@ -952,13 +1078,20 @@ function openMenu(tabName = 'report') {
   $('menu-sheet').hidden = false;
   $('menu-toggle-btn').setAttribute('aria-expanded', 'true');
   switchTab(tabName);
+  $(`tab-${tabName}`).focus();
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
 function closeMenu() {
+  if (editingReport) {
+    editingReport = null;
+    setReportMode($('report-mode').value);
+  }
   $('menu-sheet').hidden = true;
   $('home-screen').hidden = false;
   $('menu-toggle-btn').setAttribute('aria-expanded', 'false');
+  $('menu-toggle-btn').focus();
+  updateLiveTimestamp();
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -969,11 +1102,7 @@ function updateNetStatus() {
     pill.textContent = 'Online';
     pill.classList.remove('offline');
     pill.hidden = true;
-    if (!turnstileSiteKey) {
-      initTurnstile().then(() => syncOutbox({ silent: true }));
-    } else {
-      syncOutbox({ silent: true });
-    }
+    void syncOutbox({ retryChallenge: true });
   } else {
     pill.textContent = 'Offline';
     pill.classList.add('offline');
@@ -1044,12 +1173,14 @@ function init() {
   populateStopDatalist();
   renderUsualJourney();
   renderMyReports();
+  if (reportChannel) reportChannel.onmessage = () => void reloadReports().catch(reportStorageError);
+  void reloadReports().catch(reportStorageError);
   updateNetStatus();
   setupInstallBanner();
-  initTurnstile();
-
   updateLiveTimestamp();
-  setInterval(updateLiveTimestamp, 1000);
+  setInterval(() => {
+    if (!document.hidden && !$('home-screen').hidden) updateLiveTimestamp();
+  }, 60000);
 
   if (usualJourney) {
     if (usualJourney.route) setRouteValue(usualJourney.route);
@@ -1065,18 +1196,21 @@ function init() {
 
   const infoModal = $('info-modal');
   const openInfo = () => {
-    if (infoModal) infoModal.hidden = false;
+    if (infoModal && !infoModal.open) infoModal.showModal();
   };
   const closeInfo = () => {
-    if (infoModal) infoModal.hidden = true;
+    infoModal?.close();
   };
   if ($('info-btn')) $('info-btn').onclick = openInfo;
   if ($('info-close-btn')) $('info-close-btn').onclick = closeInfo;
   if ($('info-ok-btn')) $('info-ok-btn').onclick = closeInfo;
   if (infoModal) {
     infoModal.addEventListener('click', (e) => {
-      if (e.target === infoModal) closeInfo();
+      if (e.target === infoModal && (e.clientX < infoModal.getBoundingClientRect().left ||
+          e.clientX > infoModal.getBoundingClientRect().right || e.clientY < infoModal.getBoundingClientRect().top ||
+          e.clientY > infoModal.getBoundingClientRect().bottom)) closeInfo();
     });
+    infoModal.addEventListener('close', () => $('info-btn').focus());
   }
 
   $('quick-route').addEventListener('input', (e) => {
@@ -1132,8 +1266,6 @@ function init() {
       direction: '',
       behaviour: 'disappeared',
       note: '',
-      lat_coarse: $('lat-coarse').value ? Number($('lat-coarse').value) : null,
-      lon_coarse: $('lon-coarse').value ? Number($('lon-coarse').value) : null,
       source: 'pwa'
     });
   });
@@ -1204,14 +1336,15 @@ function init() {
       return;
     }
 
-    let occurred_at = new Date().toISOString();
-    if (mode === 'later') {
-      const rawWhen = $('occurred-at').value;
-      if (!rawWhen) {
-        showToast('Please choose when the ghost bus happened.', { isError: true });
-        return;
-      }
-      occurred_at = new Date(rawWhen).toISOString();
+    const when = $('occurred-at').value;
+    if (mode === 'later' && !when) {
+      showToast('Please choose when the ghost bus happened.', { isError: true });
+      return;
+    }
+    const occurred_at = reportIncidentTime(mode, when, editingReport);
+    if (!occurred_at) {
+      showToast('Please choose a valid date and time.', { isError: true });
+      return;
     }
 
     const payload = {
@@ -1223,8 +1356,6 @@ function init() {
       direction: $('direction').value.trim(),
       behaviour: $('behaviour').value,
       note: $('note').value.trim(),
-      lat_coarse: mode === 'now' && $('lat-coarse').value ? Number($('lat-coarse').value) : null,
-      lon_coarse: mode === 'now' && $('lon-coarse').value ? Number($('lon-coarse').value) : null,
       source: 'pwa'
     };
 
@@ -1233,8 +1364,14 @@ function init() {
       $('save-usual-check').checked = false;
     }
 
-    await submitReport(payload);
-    $('note').value = '';
+    const editId = editingReport?.local_id;
+    if (await submitReport(payload, editId)) {
+      if (editId && editingReport?.local_id === editId) {
+        editingReport = null;
+        setReportMode(mode);
+      }
+      $('note').value = '';
+    }
   });
 
   $('save-usual-btn').onclick = () =>
@@ -1247,7 +1384,7 @@ function init() {
 
   $('clear-usual-btn').onclick = () => {
     usualJourney = null;
-    localStorage.removeItem(STORAGE_KEYS.usual);
+    try { localStorage.removeItem(USUAL_KEY); } catch {}
     renderUsualJourney();
     showToast('Cleared usual journey.');
   };
@@ -1256,6 +1393,17 @@ function init() {
   $('tab-tally').onclick = () => switchTab('tally');
   $('tab-mine').onclick = () => switchTab('mine');
   $('tab-evidence').onclick = () => switchTab('evidence');
+  $('tab-report').parentElement.addEventListener('keydown', event => {
+    const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+    const current = tabs.indexOf(event.target);
+    if (current === -1) return;
+    const next = { ArrowLeft: current + tabs.length - 1, ArrowRight: current + 1, Home: 0, End: tabs.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const tab = tabs[next % tabs.length];
+    switchTab(tab.id.slice(4));
+    tab.focus();
+  });
 
   $('refresh-tally-btn').onclick = refreshPublicTally;
   $('sync-outbox-btn').onclick = () => syncOutbox({ silent: false });
@@ -1268,16 +1416,25 @@ function init() {
       return;
     }
     try {
+      if (!await initTurnstile()) {
+        showToast('Could not check the connection. Your one-line report is still in the input.', { isError: true });
+        return;
+      }
+      if (turnstileSiteKey && !turnstileToken) {
+        executeTurnstile();
+        showToast('Complete the bot check, then submit again.');
+        return;
+      }
+      const { deviceToken } = await outbox.ready();
       const res = await fetch('/api/agent', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Device-Token': getDeviceToken()
+          'X-Device-Token': deviceToken
         },
         body: JSON.stringify({
           text: line,
           source: 'paste',
-          device_token: getDeviceToken(),
           turnstile_token: turnstileToken || undefined
         })
       });
@@ -1303,8 +1460,6 @@ function init() {
   if (params.get('mode') === 'later') {
     openMenu('report');
     setReportMode('later');
-  } else if (params.get('mode') === 'now') {
-    requestLocation();
   }
 
   if ('serviceWorker' in navigator) {

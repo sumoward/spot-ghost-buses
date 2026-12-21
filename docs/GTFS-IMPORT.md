@@ -21,7 +21,7 @@ node scripts/import-gtfs.mjs /path/to/gtfs-folder > migrations/0002_gtfs_seed.sq
 # Equivalent npm alias. `--silent` is REQUIRED: without it npm prints its
 # banner to stdout and corrupts the redirected SQL file. The `--` forwards
 # the argument to the script (which also tolerates a forwarded `--silent`):
-npm run --silent gtfs:import -- /path/to/gtfs-folder > migrations/0002_gtfs_seed.sql
+npm run --silent gtfs:import -- /path/to/gtfs-folder > migrations/0003_gtfs_seed.sql
 ```
 
 What the script does:
@@ -30,12 +30,13 @@ What the script does:
 - Skips rows with non-finite `stop_lat`/`stop_lon`.
 - Filters to the Greater Dublin Area bounding box: lat 53.05–53.70, lon −6.75 to −5.95. Stops outside this box are dropped.
 - Uses `stop_code` when present, otherwise falls back to `stop_id`.
-- Emits one `INSERT OR REPLACE INTO stops (...)` per row, with `routes_hint = ''` and a `feed_version` column set to your second argument (or today's date, `gtfs-YYYY-MM-DD`).
+- Emits one `INSERT OR REPLACE INTO stops (...)` per stop. When route, trip and stop-time datasets are present, it fills `routes_hint`. Rows include the requested feed version (default `gtfs-YYYY-MM-DD`).
+- When `routes.txt` is present, it also writes rows into `routes`.
 - Writes a leading comment: `-- Imported from NTA/TFI GTFS (<feed-version>)`.
 
 ## 3. The generated migration
 
-Output is a plain SQL file in the `migrations/` directory, e.g. `migrations/0002_gtfs_seed.sql`, targeting the `stops` table defined in `migrations/0001_init.sql`:
+Output is a plain SQL file in the `migrations/` directory, e.g. `migrations/0003_gtfs_seed.sql`, targeting the `stops` and `routes` tables defined in `migrations/0001_init.sql`:
 
 ```sql
 stops(stop_id TEXT PRIMARY KEY, stop_code TEXT, stop_name TEXT NOT NULL,
@@ -48,8 +49,8 @@ stops(stop_id TEXT PRIMARY KEY, stop_code TEXT, stop_name TEXT NOT NULL,
 
 Naming rules:
 
-- Keep files numbered (`0001_init.sql`, then seed files like `0002_gtfs_seed.sql`); Wrangler applies them in name order.
-- For each refresh, use a **new** migration number (e.g. `0003_gtfs_seed_2027-01.sql`) — see Failure modes for why reusing `0002_gtfs_seed.sql` does not re-apply.
+- Use a number after the current migrations (`0001_init.sql`, `0002_indexes.sql`).
+- Use a new number for each refresh. The import upserts rows; it does not delete retired routes or stops. Review removals separately.
 
 ## 4. Applying to D1 — local and remote
 
@@ -88,14 +89,14 @@ npx wrangler d1 execute spot-ghost-buses-db --local \
 
 Checks to perform:
 
-- Seed SQL file is non-empty and contains only `INSERT OR REPLACE INTO stops ...` statements plus the header comment.
+- Seed SQL contains stop upserts, optional route upserts, and a header comment.
 - Row count is plausible (hundreds to a few thousand Dublin stops after the bbox filter) and `feed_version` matches the value you passed.
 - A known stop (e.g. a stop on your usual route) appears in `/api/stops/search` with sane lat/lon.
 - `/api/stops/nearby` returns stops within the 5 km matching window.
 
 The GTFS import is an **enrichment, not a gate**: per `docs/BUILD-SPEC.md`, reports are validated against the feed but free-text route/stop values are still accepted (new routes not yet in the feed must remain reportable), so a stop missing from `stops` is not an error.
 
-Note: the worker loads at most **2000** rows from `stops` for its catalog (`SELECT ... FROM stops LIMIT 2000`, no `ORDER BY`); if the import exceeds that, only part of the catalog is used and fallback to the built-in seed (`src/lib/dublin-data.js`) happens when the table is empty or the query fails.
+Stop search queries D1 directly and returns up to 10 matches. The nearby API ranks the bounding-box candidates before limiting them. The PWA uses its seed and already-loaded stop-search results to suggest stops on-device without sending GPS. `/api/routes` uses imported routes when present and supplies the catalogue version; otherwise it uses the built-in seed.
 
 ## 6. Refresh cadence
 
@@ -123,8 +124,8 @@ Per `docs/BUILD-SPEC.md`, record the feed version/date in the repo. Recommended 
 | Seed file generated but empty (comment only) | All rows filtered out — check the GTFS folder is the Dublin/GDA feed and that coordinates parse; the bbox filter (lat 53.05–53.70, lon −6.75…−5.95) drops everything outside Greater Dublin. |
 | Re-running the same migration number does nothing | `wrangler d1 migrations apply` tracks applied migrations in D1; re-applying `0002_gtfs_seed.sql` is skipped. Use a new migration number, or apply the SQL directly with `npx wrangler d1 execute ... --file`. |
 | Remote apply fails | `database_id` still the placeholder, or not logged in (`npx wrangler login`). |
-| Worker ignores new stops | Catalog is capped at `LIMIT 2000` without `ORDER BY`; or the DB query errored and the worker fell back to the built-in seed catalog. Check row count (≤ 2000) and D1 binding. |
-| `routes` table stays empty | The script only imports `stops.txt`; it does not populate `routes` (despite the header comment mentioning `routes.txt`). Route data comes from the built-in seed in `src/lib/dublin-data.js`. |
+| Worker ignores new stops | Verify the migration applied to the correct database and query for a known stop ID; on an empty result or D1 error the Worker falls back to seeds. |
+| `routes` table stays empty | Check that `routes.txt` was supplied and contains `route_id` and `route_short_name`. |
 | Stops missing near borders (e.g. airport, outer County Dublin edges) | Intentional bbox filter; adjust the constants in `scripts/import-gtfs.mjs` if coverage must widen. |
-| Huge feed / slow generation | Script reads `stops.txt` fully into memory and prints line-by-line; fine for Dublin-sized feeds, but avoid piping through tools that buffer poorly. |
+| Huge feed / slow generation | The script streams GTFS records but keeps the route/trip/stop lookup maps in memory. |
 | Quoted/odd characters in stop names | Handled: quoted CSV fields and `''` escaping in `sqlStr`; if you see malformed SQL, inspect the raw `stops.txt` line for embedded newlines (the parser is line-based and will mis-split on literal newlines inside quotes). |

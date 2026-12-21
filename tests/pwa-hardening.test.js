@@ -32,7 +32,7 @@ describe('PWA hardening', () => {
   it('service worker only deletes its own caches on activate', () => {
     const sw = readRepo('public/sw.js');
     expect(sw).toContain("const CACHE_PREFIX = 'spot-ghost-buses-';");
-    expect(sw).toContain('k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME');
+    expect(sw).toContain('key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME');
   });
 
   it('escapeHtml also escapes single quotes for attribute contexts', () => {
