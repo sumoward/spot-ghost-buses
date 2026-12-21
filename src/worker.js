@@ -65,15 +65,16 @@ async function verifyTurnstile(token, ip, env) {
       body: form
     });
     if (!res.ok) {
-      return { ok: false, error: 'Bot check service temporarily unavailable. Please try again.' };
+      return { ok: false, status: 503, error: 'Bot check service temporarily unavailable. Please try again.' };
     }
     const data = await res.json();
-    if (!data?.success) {
+    if (!data?.success || (env.TURNSTILE_HOSTNAME && data.hostname !== env.TURNSTILE_HOSTNAME) ||
+        (env.TURNSTILE_ACTION && data.action !== env.TURNSTILE_ACTION)) {
       return { ok: false, error: 'Bot check failed. Please retry.' };
     }
     return { ok: true };
   } catch {
-    return { ok: false, error: 'Bot check service temporarily unavailable. Please try again.' };
+    return { ok: false, status: 503, error: 'Bot check service temporarily unavailable. Please try again.' };
   }
 }
 
@@ -102,7 +103,9 @@ function isAdminAuthorized(request, env) {
     return { ok: false, actor: null };
   }
   const cfEmail = request.headers.get('Cf-Access-Authenticated-User-Email');
-  return { ok: true, actor: cfEmail || 'admin-token' };
+  const requiresAccess = env.REQUIRE_ACCESS_IDENTITY === 'true';
+  if (requiresAccess && !cfEmail) return { ok: false, actor: null };
+  return { ok: true, actor: requiresAccess ? cfEmail : 'admin-token' };
 }
 
 function isAgentKeyAuthorized(request, env) {
@@ -120,6 +123,28 @@ function mapStopRow(s) {
   };
 }
 
+async function getRouteCatalogue(env) {
+  if (env?.DB) {
+    try {
+      const { results } = await env.DB.prepare(
+        'SELECT route_short_name, route_long_name, feed_version FROM routes ORDER BY route_short_name'
+      ).all();
+      if (results.length) {
+        return {
+          feed_version: results.map(row => row.feed_version).sort().at(-1),
+          routes: results.map(row => {
+            const seed = DUBLIN_ROUTES.find(item => item.route === row.route_short_name);
+            return { route: row.route_short_name, name: row.route_long_name || seed?.name || '', directions: seed?.directions || [] };
+          })
+        };
+      }
+    } catch {
+      // Fall back to the built-in catalogue until GTFS is imported.
+    }
+  }
+  return { feed_version: FEED_VERSION, routes: DUBLIN_ROUTES };
+}
+
 async function searchStopsInDb(env, query, limit = 10) {
   const q = String(query || '').trim();
   if (env?.DB) {
@@ -132,15 +157,15 @@ async function searchStopsInDb(env, query, limit = 10) {
           .all();
         if (results && results.length > 0) return results.map(mapStopRow);
       } else {
-        const like = `%${q.toLowerCase()}%`;
+        const term = q.toLowerCase();
         const { results } = await env.DB.prepare(
           `SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint
            FROM stops
-           WHERE lower(stop_code) LIKE ? OR lower(stop_id) LIKE ? OR lower(stop_name) LIKE ? OR lower(routes_hint) LIKE ?
+           WHERE instr(lower(stop_code), ?) OR instr(lower(stop_id), ?) OR instr(lower(stop_name), ?) OR instr(lower(routes_hint), ?)
            ORDER BY CASE WHEN lower(stop_code) = ? OR lower(stop_id) = ? THEN 0 ELSE 1 END, stop_name ASC
            LIMIT ?`
         )
-          .bind(like, like, like, like, q.toLowerCase(), q.toLowerCase(), limit)
+          .bind(term, term, term, term, term, term, limit)
           .all();
         if (results && results.length > 0) return results.map(mapStopRow);
       }
@@ -161,9 +186,10 @@ async function findNearbyStopsInDb(env, lat, lon, limit = 5, maxMeters = 5000) {
         `SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint
          FROM stops
          WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?
+         ORDER BY ((lat - ?) * (lat - ?) + (lon - ?) * (lon - ?) * ?) ASC
          LIMIT 250`
       )
-        .bind(lat - dLat, lat + dLat, lon - dLon, lon + dLon)
+        .bind(lat - dLat, lat + dLat, lon - dLon, lon + dLon, lat, lat, lon, lon, cosLat * cosLat)
         .all();
       if (results && results.length > 0) {
         return findNearbyStops(lat, lon, results.map(mapStopRow), limit, maxMeters);
@@ -194,7 +220,44 @@ async function lookupStopName(env, stopId) {
   return seed ? seed.stop_name : null;
 }
 
+async function existingReport(env, id, deviceHash) {
+  const stored = await env.DB.prepare(
+    `SELECT id, created_at, occurred_at, report_mode, route, stop_id, stop_name,
+       direction, behaviour, note, source, status, device_token_hash FROM reports WHERE id = ?`
+  ).bind(id).first();
+  if (!stored || stored.device_token_hash !== deviceHash) return null;
+  const { device_token_hash, lat_coarse, lon_coarse, ip_hash, dedupe_key, ...report } = stored;
+  return json({
+    ok: true, id, status: report.status, duplicate: report.status === 'duplicate',
+    idempotent: true, created_at: report.created_at, report
+  });
+}
+
 async function handleCreateReport(request, env, rawPayload) {
+  if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+  if (env.REQUIRE_IP_HASH_SALT === 'true' && !env.IP_HASH_SALT) {
+    return json({ ok: false, error: 'Submissions are temporarily unavailable.' }, 503);
+  }
+  if (env.REQUIRE_TURNSTILE_CONFIG === 'true' &&
+      Boolean(env.TURNSTILE_SECRET_KEY) !== Boolean(env.TURNSTILE_SITE_KEY)) {
+    return json({ ok: false, error: 'Bot check is temporarily unavailable.' }, 503);
+  }
+  const salt = env.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
+  const ip = getClientIp(request);
+  const ip_hash = await sha256Hex(`${salt}:${ip}`);
+  const deviceToken = String(rawPayload?.device_token || request.headers.get('X-Device-Token') || '').trim();
+  const device_token_hash = deviceToken
+    ? await sha256Hex(`${env.DEVICE_HASH_SALT || salt}:device:${deviceToken}`)
+    : ip_hash;
+  const rawClientId = typeof rawPayload.client_id === 'string' ? rawPayload.client_id.trim() : '';
+  const clientId = deviceToken && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawClientId)
+    ? rawClientId.toLowerCase()
+    : null;
+  if (clientId) {
+    const existing = await existingReport(env, clientId, device_token_hash);
+    if (existing) return existing;
+  }
+
   if (String(env?.SUBMISSIONS_PAUSED || 'false').toLowerCase() === 'true') {
     return json(
       { ok: false, error: 'Submissions are temporarily paused while maintenance is underway.' },
@@ -202,17 +265,13 @@ async function handleCreateReport(request, env, rawPayload) {
     );
   }
 
-  if (!env?.DB) {
-    return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
-  }
-
   const now = new Date();
-  const validation = validateReportPayload(rawPayload, now);
+  const { lat, lon, lat_coarse, lon_coarse, ...payload } = rawPayload;
+  const validation = validateReportPayload(payload, now);
   if (!validation.ok) {
     return json({ ok: false, error: validation.errors[0], errors: validation.errors }, 400);
   }
 
-  const ip = getClientIp(request);
   const report = validation.value;
 
   // Enrich generic "Stop 2825" names from GTFS/seed catalog when possible
@@ -233,16 +292,9 @@ async function handleCreateReport(request, env, rawPayload) {
   } else {
     const turnstile = await verifyTurnstile(rawPayload?.turnstile_token, ip, env);
     if (!turnstile.ok) {
-      return json({ ok: false, error: turnstile.error }, 403);
+      return json({ ok: false, code: 'turnstile', error: turnstile.error }, turnstile.status || 403);
     }
   }
-
-  const salt = env?.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
-  const ip_hash = await sha256Hex(`${salt}:${ip}`);
-  const deviceToken = String(rawPayload?.device_token || request.headers.get('X-Device-Token') || '').trim();
-  const device_token_hash = deviceToken
-    ? await sha256Hex(`${salt}:device:${deviceToken}`)
-    : ip_hash;
 
   // Rate limiting per IP hash per rolling hour (stricter for unverified agent posts)
   const baseMaxPerHour = Math.max(1, Number(env?.RATE_LIMIT_PER_HOUR || 20));
@@ -258,45 +310,9 @@ async function handleCreateReport(request, env, rawPayload) {
   if (Number(rateRow?.cnt || 0) >= maxPerHour) {
     return json(
       { ok: false, error: 'Too many reports from this connection recently. Please wait a bit before submitting again.' },
-      429
+      429,
+      { 'Retry-After': '3600' }
     );
-  }
-
-  // Idempotent outbox retry: if client_id is a valid UUID and already exists for this device, return it
-  const rawClientId = String(rawPayload?.client_id || '').trim();
-  const clientId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawClientId)
-    ? rawClientId.toLowerCase()
-    : null;
-
-  let resolvedId = clientId || crypto.randomUUID();
-  if (clientId && deviceToken) {
-    const existingById = await env.DB.prepare(
-      `SELECT id, created_at, occurred_at, report_mode, route, stop_id, stop_name,
-        direction, behaviour, note, lat_coarse, lon_coarse, source, status, device_token_hash
-       FROM reports WHERE id = ?`
-    )
-      .bind(clientId)
-      .first();
-    if (existingById) {
-      if (existingById.device_token_hash === device_token_hash) {
-        const { device_token_hash: _ignored, ...storedReport } = existingById;
-        return json(
-          {
-            ok: true,
-            id: existingById.id,
-            status: existingById.status,
-            duplicate: existingById.status === 'duplicate',
-            idempotent: true,
-            created_at: existingById.created_at,
-            report: storedReport
-          },
-          200
-        );
-      }
-      resolvedId = crypto.randomUUID();
-    }
-  } else if (clientId) {
-    resolvedId = crypto.randomUUID();
   }
 
   const dedupe_key = buildDedupeKey({
@@ -348,15 +364,15 @@ async function handleCreateReport(request, env, rawPayload) {
     modReason = 'manual_moderation_enabled';
   }
 
-  const id = resolvedId;
+  const id = clientId || crypto.randomUUID();
   const created_at = now.toISOString();
 
-  await env.DB.prepare(
+  const insert = env.DB.prepare(
     `INSERT INTO reports (
       id, created_at, occurred_at, report_mode, route, stop_id, stop_name,
       direction, behaviour, note, lat_coarse, lon_coarse, source, status,
       dedupe_key, ip_hash, device_token_hash
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`
   )
     .bind(
       id,
@@ -376,14 +392,17 @@ async function handleCreateReport(request, env, rawPayload) {
       dedupe_key,
       ip_hash,
       device_token_hash
-    )
-    .run();
-
-  await env.DB.prepare(
-    'INSERT INTO moderation_log (report_id, action, actor, reason, created_at) VALUES (?, ?, ?, ?, ?)'
-  )
-    .bind(id, modAction, 'system', modReason, created_at)
-    .run();
+    );
+  const [inserted] = await env.DB.batch([
+    insert,
+    env.DB.prepare(
+      'INSERT INTO moderation_log (report_id, action, actor, reason, created_at) SELECT ?, ?, ?, ?, ? WHERE changes() = 1'
+    ).bind(id, modAction, 'system', modReason, created_at)
+  ]);
+  if (!inserted.meta.changes) {
+    return (clientId && await existingReport(env, id, device_token_hash)) ||
+      json({ ok: false, error: 'Report could not be saved with that identifier.' }, 409);
+  }
 
   return json(
     {
@@ -395,7 +414,7 @@ async function handleCreateReport(request, env, rawPayload) {
       report: {
         id,
         created_at,
-        ...report,
+        ...payloadForResponse(report),
         status
       }
     },
@@ -403,11 +422,15 @@ async function handleCreateReport(request, env, rawPayload) {
   );
 }
 
+function payloadForResponse({ lat_coarse, lon_coarse, ...report }) {
+  return report;
+}
+
 async function handleWithdrawReport(request, env, id) {
   if (!env?.DB) {
     return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
   }
-  const salt = env?.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
+  const salt = env.DEVICE_HASH_SALT || env.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
   const deviceToken = String(request.headers.get('X-Device-Token') || '').trim();
   if (!deviceToken) {
     return json({ ok: false, error: 'Missing device token.' }, 403);
@@ -433,23 +456,41 @@ async function handleWithdrawReport(request, env, id) {
   }
 
   const nowIso = new Date().toISOString();
-  await env.DB.prepare("UPDATE reports SET status = 'withdrawn' WHERE id = ?").bind(id).run();
-  await env.DB.prepare(
-    "INSERT INTO moderation_log (report_id, action, actor, reason, created_at) VALUES (?, 'withdraw', 'submitter', 'undo', ?)"
-  )
-    .bind(id, nowIso)
-    .run();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE reports SET status = 'withdrawn' WHERE id = ? AND status != 'withdrawn'").bind(id),
+    env.DB.prepare(
+      "INSERT INTO moderation_log (report_id, action, actor, reason, created_at) SELECT ?, 'withdraw', 'submitter', 'undo', ? WHERE changes() = 1"
+    ).bind(id, nowIso)
+  ]);
 
   return json({ ok: true, id, status: 'withdrawn' });
 }
 
-async function queryApprovedReports(env, url, defaultLimit = 50, maxLimit = 500) {
+function parseReportQuery(url, defaultLimit, maxLimit) {
   const route = url.searchParams.get('route')?.trim().toUpperCase() || '';
   const behaviour = url.searchParams.get('behaviour')?.trim().toLowerCase() || '';
-  const from = url.searchParams.get('from')?.trim() || '';
-  const to = url.searchParams.get('to')?.trim() || '';
-  const limit = Math.min(maxLimit, Math.max(1, Number(url.searchParams.get('limit') || defaultLimit)));
-  const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+  const parseDate = key => {
+    const value = url.searchParams.get(key)?.trim();
+    if (!value) return '';
+    if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) return null;
+    const time = new Date(value);
+    if (!Number.isFinite(time.getTime()) || new Date(value.slice(0, 10)).toISOString().slice(0, 10) !== value.slice(0, 10)) return null;
+    if (value.length === 10 && key === 'to') time.setUTCHours(23, 59, 59, 999);
+    return time.toISOString();
+  };
+  const from = parseDate('from');
+  const to = parseDate('to');
+  const rawLimit = url.searchParams.get('limit') ?? String(defaultLimit);
+  const rawOffset = url.searchParams.get('offset') ?? '0';
+  const limit = Math.min(maxLimit, Number(rawLimit));
+  const offset = Number(rawOffset);
+  if (!/^\d+$/.test(rawLimit) || !/^\d+$/.test(rawOffset) || !Number.isSafeInteger(Number(rawLimit)) ||
+      limit < 1 || !Number.isSafeInteger(offset) || (route && !/^[A-Z0-9]{1,8}$/.test(route)) ||
+      (behaviour && !Object.hasOwn(BEHAVIOURS, behaviour)) || from === null || to === null || (from && to && from > to)) return null;
+  return { route, behaviour, from, to, limit, offset };
+}
+
+async function queryApprovedReports(env, { route, behaviour, from, to, limit, offset }) {
 
   const clauses = ["status = 'approved'"];
   const binds = [];
@@ -458,7 +499,7 @@ async function queryApprovedReports(env, url, defaultLimit = 50, maxLimit = 500)
     clauses.push('route = ?');
     binds.push(route);
   }
-  if (behaviour && BEHAVIOURS[behaviour]) {
+  if (behaviour) {
     clauses.push('behaviour = ?');
     binds.push(behaviour);
   }
@@ -473,10 +514,10 @@ async function queryApprovedReports(env, url, defaultLimit = 50, maxLimit = 500)
 
   const where = clauses.join(' AND ');
   const sql = `SELECT id, occurred_at, created_at, report_mode, route, stop_id, stop_name,
-      direction, behaviour, note, lat_coarse, lon_coarse, source
+      direction, behaviour, note, source
     FROM reports
     WHERE ${where}
-    ORDER BY occurred_at DESC
+  ORDER BY occurred_at DESC, id DESC
     LIMIT ? OFFSET ?`;
 
   const { results } = await env.DB.prepare(sql)
@@ -488,7 +529,7 @@ async function queryApprovedReports(env, url, defaultLimit = 50, maxLimit = 500)
     .first();
 
   return {
-    reports: results || [],
+    reports: (results || []).map(payloadForResponse),
     total: Number(countRow?.total || 0),
     limit,
     offset
@@ -500,76 +541,40 @@ async function handleStats(env) {
     return json({ ok: false, error: 'Database binding DB is not configured.' }, 500, PUBLIC_CORS_HEADERS);
   }
 
-  const { results } = await env.DB.prepare(
-    "SELECT route, stop_id, stop_name, behaviour, report_mode, occurred_at FROM reports WHERE status = 'approved' ORDER BY occurred_at DESC LIMIT 10000"
-  ).all();
-
-  const rows = results || [];
-  const byRoute = {};
-  const byStop = {};
-  const byBehaviour = {};
+  const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
+  const [modes, routes, stops, behaviours, hours] = await env.DB.batch([
+    env.DB.prepare("SELECT report_mode, COUNT(*) AS count FROM reports WHERE status = 'approved' GROUP BY report_mode"),
+    env.DB.prepare("SELECT route, COUNT(*) AS count FROM reports WHERE status = 'approved' AND route != '' GROUP BY route ORDER BY count DESC, route LIMIT 20"),
+    env.DB.prepare(`SELECT CASE WHEN stop_id IS NOT NULL THEN
+        'Stop ' || stop_id || COALESCE(' · ' || MAX(CASE WHEN stop_name NOT LIKE 'Stop %' THEN stop_name END), '')
+        ELSE MIN(stop_name) END AS stop, COUNT(*) AS count
+      FROM reports WHERE status = 'approved' AND (stop_id IS NOT NULL OR stop_name != '')
+      GROUP BY stop_id, CASE WHEN stop_id IS NULL THEN lower(stop_name) END ORDER BY count DESC, stop LIMIT 20`),
+    env.DB.prepare("SELECT behaviour, COUNT(*) AS count FROM reports WHERE status = 'approved' GROUP BY behaviour"),
+    env.DB.prepare(`SELECT substr(occurred_at, 1, 13) || ':00:00.000Z' AS utc_hour, COUNT(*) AS count
+      FROM reports WHERE status = 'approved' AND occurred_at >= ? GROUP BY utc_hour`).bind(cutoff)
+  ]);
   const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 }));
   const byDay = {};
-  const byMode = { now: 0, later: 0 };
-
-  for (const row of rows) {
-    if (row.route) {
-      byRoute[row.route] = (byRoute[row.route] || 0) + 1;
-    }
-    const stopKey = row.stop_id
-      ? `id:${String(row.stop_id).trim()}`
-      : row.stop_name
-        ? `name:${row.stop_name.trim().toLowerCase()}`
-        : '';
-    if (stopKey) {
-      const stopLabel = row.stop_id && row.stop_name && !row.stop_name.startsWith('Stop ')
-        ? `Stop ${row.stop_id} · ${row.stop_name}`
-        : row.stop_name || `Stop ${row.stop_id}`;
-      if (!byStop[stopKey]) {
-        byStop[stopKey] = { stop: stopLabel, count: 0 };
-      } else if (stopLabel.includes(' · ') && !byStop[stopKey].stop.includes(' · ')) {
-        byStop[stopKey].stop = stopLabel;
-      }
-      byStop[stopKey].count += 1;
-    }
-    byBehaviour[row.behaviour] = (byBehaviour[row.behaviour] || 0) + 1;
-    if (row.report_mode === 'later') byMode.later += 1;
-    else byMode.now += 1;
-
-    const { hour, day } = getDublinHourAndDay(row.occurred_at);
-    if (hour >= 0 && hour < 24) byHour[hour].count += 1;
-    byDay[day] = (byDay[day] || 0) + 1;
+  const byMode = { now: 0, later: 0, ...Object.fromEntries(modes.results.map(r => [r.report_mode, r.count])) };
+  const byBehaviour = new Map(behaviours.results.map(r => [r.behaviour, r.count]));
+  for (const row of hours.results) {
+    const { hour, day } = getDublinHourAndDay(row.utc_hour);
+    byHour[hour].count += row.count;
+    byDay[day] = (byDay[day] || 0) + row.count;
   }
-
-  const topRoutes = Object.entries(byRoute)
-    .map(([route, count]) => ({ route, count }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 20);
-
-  const topStops = Object.values(byStop)
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 20);
-
-  const behaviours = Object.entries(BEHAVIOURS).map(([key, label]) => ({
-    key,
-    label,
-    count: byBehaviour[key] || 0
-  }));
-
-  const days = Object.entries(byDay)
-    .map(([day, count]) => ({ day, count }))
-    .sort((a, b) => a.day.localeCompare(b.day))
-    .slice(-30);
+  const days = Object.keys(byDay).sort().map(day => ({ day, count: byDay[day] }));
 
   return json(
     {
       ok: true,
       label: 'Community ghost-bus reports (not official NTA cancellation figures)',
-      total_approved_reports: rows.length,
+      total_approved_reports: byMode.now + byMode.later,
       by_mode: byMode,
-      by_route: topRoutes,
-      by_stop: topStops,
-      by_behaviour: behaviours,
+      by_route: routes.results,
+      by_stop: stops.results,
+      by_behaviour: Object.entries(BEHAVIOURS).map(([key, label]) => ({ key, label, count: byBehaviour.get(key) || 0 })),
+      time_window_start: cutoff,
       by_hour_dublin: byHour,
       by_day: days
     },
@@ -585,7 +590,7 @@ async function handleAdminSummary(request, env) {
 
   const { results: statusRows } = await env.DB.prepare(
     'SELECT status, COUNT(*) AS cnt FROM reports GROUP BY status'
-  ).all();
+    ).all();
 
   const counts = { approved: 0, pending: 0, duplicate: 0, rejected: 0, withdrawn: 0 };
   let total = 0;
@@ -706,7 +711,7 @@ async function handleAdminModerate(request, env, id) {
     reject: 'rejected',
     duplicate: 'duplicate'
   };
-  const nextStatus = actionMap[body?.action];
+  const nextStatus = Object.hasOwn(actionMap, body?.action) ? actionMap[body.action] : null;
   if (!nextStatus) {
     return json({ ok: false, error: 'action must be approve, reject, or duplicate.' }, 400);
   }
@@ -804,6 +809,7 @@ export default {
         submissions_paused: String(env?.SUBMISSIONS_PAUSED || 'false').toLowerCase() === 'true',
         auto_approve: String(env?.AUTO_APPROVE ?? 'true').toLowerCase() === 'true',
         turnstile_site_key: env?.TURNSTILE_SITE_KEY || '',
+        turnstile_action: env?.TURNSTILE_ACTION || 'report',
         using_default_salt: !env?.IP_HASH_SALT,
         feed_version: FEED_VERSION
       });
@@ -811,16 +817,18 @@ export default {
 
     if (pathname === '/api/routes' && request.method === 'GET') {
       return json(
-        { ok: true, feed_version: FEED_VERSION, routes: DUBLIN_ROUTES },
+        { ok: true, ...await getRouteCatalogue(env) },
         200,
         { 'Cache-Control': 'public, max-age=300' }
       );
     }
 
     if (pathname === '/api/stops/nearby' && request.method === 'GET') {
-      const lat = Number(url.searchParams.get('lat'));
-      const lon = Number(url.searchParams.get('lon'));
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      const rawLat = url.searchParams.get('lat')?.trim();
+      const rawLon = url.searchParams.get('lon')?.trim();
+      const lat = Number(rawLat);
+      const lon = Number(rawLon);
+      if (!rawLat || !rawLon || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
         return json({ ok: false, error: 'Provide valid lat and lon query parameters.' }, 400);
       }
       const stops = await findNearbyStopsInDb(env, lat, lon, 5, 5000);
@@ -829,13 +837,14 @@ export default {
 
     if (pathname === '/api/stops/search' && request.method === 'GET') {
       const q = url.searchParams.get('q') || '';
+      if (q.length > 120) return json({ ok: false, error: 'Stop search must be 120 characters or fewer.' }, 400);
       const stops = await searchStopsInDb(env, q, 10);
       return json({ ok: true, stops });
     }
 
     if (pathname === '/api/reports' && request.method === 'POST') {
       const body = await request.json().catch(() => null);
-      if (!body || typeof body !== 'object') {
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return json({ ok: false, error: 'Invalid JSON body.' }, 400);
       }
       return handleCreateReport(request, env, body);
@@ -843,7 +852,9 @@ export default {
 
     if (pathname === '/api/reports' && request.method === 'GET') {
       if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500, PUBLIC_CORS_HEADERS);
-      const data = await queryApprovedReports(env, url, 50, 200);
+      const query = parseReportQuery(url, 50, 200);
+      if (!query) return json({ ok: false, error: 'Invalid report filters or pagination.' }, 400, PUBLIC_CORS_HEADERS);
+      const data = await queryApprovedReports(env, query);
       return json(
         {
           ok: true,
@@ -895,7 +906,9 @@ export default {
 
     if (pathname === '/api/export.json' && request.method === 'GET') {
       if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
-      const data = await queryApprovedReports(env, url, 500, 5000);
+      const query = parseReportQuery(url, 500, 5000);
+      if (!query) return json({ ok: false, error: 'Invalid report filters or pagination.' }, 400);
+      const data = await queryApprovedReports(env, query);
       return json(
         {
           exported_at: new Date().toISOString(),
@@ -910,13 +923,20 @@ export default {
 
     if (pathname === '/api/export.csv' && request.method === 'GET') {
       if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
-      const data = await queryApprovedReports(env, url, 500, 5000);
-      const csv = reportsToCsv(data.reports);
+      const query = parseReportQuery(url, 500, 5000);
+      if (!query) return json({ ok: false, error: 'Invalid report filters or pagination.' }, 400);
+      const data = await queryApprovedReports(env, query);
+      const csv = reportsToCsv(data.reports, { includeLocation: false });
+      if (data.offset + data.reports.length < data.total) {
+        url.searchParams.set('offset', String(data.offset + data.reports.length));
+      }
       return new Response(csv, {
         status: 200,
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': 'attachment; filename="spot-ghost-buses-reports.csv"',
+          'X-Total-Count': String(data.total),
+          ...(data.offset + data.reports.length < data.total ? { Link: `<${url}>; rel="next"` } : {}),
           ...SECURITY_HEADERS
         }
       });
@@ -950,6 +970,12 @@ export default {
 
     if (pathname.startsWith('/api/')) {
       return json({ ok: false, error: 'Not found.' }, 404);
+    }
+
+    if (env.REQUIRE_ACCESS_IDENTITY === 'true' &&
+        ['/admin', '/admin.html'].includes(pathname) &&
+        !request.headers.get('Cf-Access-Authenticated-User-Email')) {
+      return json({ ok: false, error: 'Unauthorized' }, 401);
     }
 
     // Serve static PWA assets with security headers

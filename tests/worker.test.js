@@ -1,239 +1,46 @@
 import { describe, expect, it } from 'vitest';
 import worker from '../src/worker.js';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
 
-/**
- * Lightweight in-memory D1 mock supporting the SQL queries used by src/worker.js.
- */
-function createMockDb() {
-  const reports = [];
-  const moderationLog = [];
+function createTestDb() {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  for (const migration of ['0001_init.sql', '0002_indexes.sql']) {
+    db.exec(readFileSync(new URL(`../migrations/${migration}`, import.meta.url), 'utf8'));
+  }
 
-  function prepare(sql) {
+  function prepare(sql, binds = []) {
+    const statement = db.prepare(sql);
     return {
-      _binds: [],
-      bind(...args) {
-        this._binds = args;
-        return this;
-      },
-      async first() {
-        const res = await this.all();
-        return res.results[0] ?? null;
-      },
-      async all() {
-        const q = sql.replace(/\s+/g, ' ').trim();
-
-        if (q === 'SELECT 1 AS ok') {
-          return { results: [{ ok: 1 }] };
-        }
-        if (q.startsWith('SELECT stop_id, stop_code')) {
-          return { results: [] };
-        }
-        if (q.startsWith('SELECT COUNT(*) AS cnt FROM reports WHERE ip_hash = ? AND created_at >= ?')) {
-          const [ipHash, since] = this._binds;
-          const cnt = reports.filter((r) => r.ip_hash === ipHash && r.created_at >= since).length;
-          return { results: [{ cnt }] };
-        }
-        if (q.startsWith("SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status IN ('approved', 'pending')")) {
-          const [key, fromIso, toIso] = this._binds;
-          const hit = reports.find(
-            (r) =>
-              r.dedupe_key === key &&
-              r.occurred_at >= fromIso &&
-              r.occurred_at <= toIso &&
-              (r.status === 'approved' || r.status === 'pending')
-          );
-          return { results: hit ? [{ id: hit.id }] : [] };
-        }
-        if (q.startsWith('SELECT id, created_at, occurred_at, report_mode, route, stop_id, stop_name,')) {
-          const [id] = this._binds;
-          const hit = reports.find((r) => r.id === id);
-          return { results: hit ? [hit] : [] };
-        }
-        if (q.startsWith('SELECT id, created_at, device_token_hash, ip_hash, status FROM reports WHERE id = ?')) {
-          const [id] = this._binds;
-          const hit = reports.find((r) => r.id === id);
-          return { results: hit ? [hit] : [] };
-        }
-        if (q.startsWith("SELECT route, stop_id, stop_name, behaviour, report_mode, occurred_at FROM reports WHERE status = 'approved'")) {
-          return {
-            results: reports
-              .filter((r) => r.status === 'approved')
-              .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
-          };
-        }
-        if (q === 'SELECT status, COUNT(*) AS cnt FROM reports GROUP BY status') {
-          const map = {};
-          for (const r of reports) map[r.status] = (map[r.status] || 0) + 1;
-          return { results: Object.entries(map).map(([status, cnt]) => ({ status, cnt })) };
-        }
-        if (q === 'SELECT COUNT(*) AS cnt FROM stops') {
-          return { results: [{ cnt: 0 }] };
-        }
-        if (q.startsWith('SELECT id, occurred_at, created_at, report_mode, route, stop_id, stop_name, direction, behaviour, note, lat_coarse, lon_coarse, source, status FROM reports ORDER BY occurred_at DESC')) {
-          return { results: [...reports].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) };
-        }
-        if (q.includes('FROM reports') && q.includes('ORDER BY created_at DESC LIMIT 200')) {
-          let rows = [...reports];
-          let idx = 0;
-          if (q.includes('status = ?')) {
-            const st = this._binds[idx++];
-            rows = rows.filter((r) => r.status === st);
-          }
-          if (q.includes('route = ?')) {
-            const rt = this._binds[idx++];
-            rows = rows.filter((r) => r.route === rt);
-          }
-          return { results: rows.sort((a, b) => b.created_at.localeCompare(a.created_at)) };
-        }
-        if (q.startsWith('SELECT COUNT(*) AS total FROM reports WHERE')) {
-          const filtered = filterApproved(q, this._binds, reports);
-          return { results: [{ total: filtered.length }] };
-        }
-        if (q.startsWith('SELECT id, occurred_at, created_at, report_mode, route')) {
-          const limit = this._binds[this._binds.length - 2];
-          const offset = this._binds[this._binds.length - 1];
-          const filterBinds = this._binds.slice(0, -2);
-          const filtered = filterApproved(q, filterBinds, reports).sort((a, b) =>
-            b.occurred_at.localeCompare(a.occurred_at)
-          );
-          return { results: filtered.slice(offset, offset + limit) };
-        }
-
-        throw new Error(`Unhandled mock query: ${q}`);
-      },
-      async run() {
-        const q = sql.replace(/\s+/g, ' ').trim();
-        if (q.startsWith('INSERT INTO reports')) {
-          const [
-            id,
-            created_at,
-            occurred_at,
-            report_mode,
-            route,
-            stop_id,
-            stop_name,
-            direction,
-            behaviour,
-            note,
-            lat_coarse,
-            lon_coarse,
-            source,
-            status,
-            dedupe_key,
-            ip_hash,
-            device_token_hash
-          ] = this._binds;
-          reports.push({
-            id,
-            created_at,
-            occurred_at,
-            report_mode,
-            route,
-            stop_id,
-            stop_name,
-            direction,
-            behaviour,
-            note,
-            lat_coarse,
-            lon_coarse,
-            source,
-            status,
-            dedupe_key,
-            ip_hash,
-            device_token_hash
-          });
-          return { meta: { changes: 1 } };
-        }
-        if (q.startsWith('INSERT INTO moderation_log')) {
-          moderationLog.push(this._binds);
-          return { meta: { changes: 1 } };
-        }
-        if (q.startsWith("UPDATE reports SET status = 'withdrawn' WHERE id = ?")) {
-          const [id] = this._binds;
-          const hit = reports.find((r) => r.id === id);
-          if (!hit) return { meta: { changes: 0 } };
-          hit.status = 'withdrawn';
-          return { meta: { changes: 1 } };
-        }
-        if (q.startsWith('UPDATE reports SET status = ? WHERE id = ?')) {
-          const [status, id] = this._binds;
-          const hit = reports.find((r) => r.id === id);
-          if (!hit) return { meta: { changes: 0 } };
-          hit.status = status;
-          return { meta: { changes: 1 } };
-        }
-        if (q.startsWith('DELETE FROM moderation_log WHERE report_id = ?')) {
-          const [id] = this._binds;
-          for (let i = moderationLog.length - 1; i >= 0; i--) {
-            if (moderationLog[i][0] === id) moderationLog.splice(i, 1);
-          }
-          return { meta: { changes: 1 } };
-        }
-        if (q.startsWith('DELETE FROM reports WHERE id = ?')) {
-          const [id] = this._binds;
-          const idx = reports.findIndex((r) => r.id === id);
-          if (idx === -1) return { meta: { changes: 0 } };
-          reports.splice(idx, 1);
-          return { meta: { changes: 1 } };
-        }
-        if (q.startsWith('DELETE FROM moderation_log WHERE report_id IN')) {
-          const [cutoff] = this._binds;
-          const expiredIds = new Set(
-            reports.filter((r) => r.status !== 'approved' && r.created_at < cutoff).map((r) => r.id)
-          );
-          let removed = 0;
-          for (let i = moderationLog.length - 1; i >= 0; i--) {
-            if (expiredIds.has(moderationLog[i][0])) {
-              moderationLog.splice(i, 1);
-              removed++;
-            }
-          }
-          return { meta: { changes: removed } };
-        }
-        if (q.startsWith('DELETE FROM reports WHERE status IN')) {
-          const [cutoff] = this._binds;
-          let removed = 0;
-          for (let i = reports.length - 1; i >= 0; i--) {
-            if (reports[i].status !== 'approved' && reports[i].created_at < cutoff) {
-              reports.splice(i, 1);
-              removed++;
-            }
-          }
-          return { meta: { changes: removed } };
-        }
-        throw new Error(`Unhandled mock run: ${q}`);
-      }
+      bind: (...args) => prepare(sql, args),
+      first: async () => statement.get(...binds) ?? null,
+      all: async () => ({ results: statement.all(...binds) }),
+      run: async () => ({ meta: { changes: statement.run(...binds).changes } }),
+      execute: () => statement.columns().length
+        ? { results: statement.all(...binds) }
+        : { meta: { changes: statement.run(...binds).changes } }
     };
   }
 
-  return { prepare, _reports: reports, _moderationLog: moderationLog };
-}
+  function batch(statements) {
+    db.exec('BEGIN');
+    try {
+      const results = statements.map(statement => statement.execute());
+      db.exec('COMMIT');
+      return results;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
 
-function filterApproved(q, binds, reports) {
-  let rows = reports.filter((r) => r.status === 'approved');
-  let i = 0;
-  if (q.includes('route = ?')) {
-    const val = binds[i++];
-    rows = rows.filter((r) => r.route === val);
-  }
-  if (q.includes('behaviour = ?')) {
-    const val = binds[i++];
-    rows = rows.filter((r) => r.behaviour === val);
-  }
-  if (q.includes('occurred_at >= ?')) {
-    const val = binds[i++];
-    rows = rows.filter((r) => r.occurred_at >= val);
-  }
-  if (q.includes('occurred_at <= ?')) {
-    const val = binds[i++];
-    rows = rows.filter((r) => r.occurred_at <= val);
-  }
-  return rows;
+  return { prepare, batch };
 }
 
 function makeEnv(overrides = {}) {
   return {
-    DB: createMockDb(),
+    DB: createTestDb(),
     AUTO_APPROVE: 'true',
     SUBMISSIONS_PAUSED: 'false',
     DEDUPE_WINDOW_MINUTES: '15',
@@ -245,6 +52,30 @@ function makeEnv(overrides = {}) {
 }
 
 describe('Cloudflare Worker API', () => {
+  it('returns structured validation errors rather than SQLite failures', async () => {
+    const env = makeEnv();
+    for (const path of ['/api/reports?limit=oops', '/api/export.csv?offset=1.5', '/api/export.json?from=2026-02-30',
+      '/api/reports?behaviour=unknown', '/api/stops/nearby', '/api/stops/nearby?lat=91&lon=0']) {
+      const res = await worker.fetch(new Request(`https://spotghostbuses.ie${path}`), env);
+      expect(res.status, path).toBe(400);
+      expect(await res.json()).toMatchObject({ ok: false });
+    }
+  });
+
+  it('counts approved reports beyond a single page and exposes CSV pagination', async () => {
+    const env = makeEnv();
+    await env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10001)
+      INSERT INTO reports (id, created_at, occurred_at, report_mode, route, stop_name, behaviour, status, dedupe_key, ip_hash, device_token_hash)
+      SELECT CAST(n AS TEXT), ?, ?, 'now', '14', '', 'disappeared', 'approved', '', '', '' FROM seq`)
+      .bind(new Date().toISOString(), new Date().toISOString()).run();
+    const stats = await (await worker.fetch(new Request('https://spotghostbuses.ie/api/stats'), env)).json();
+    expect(stats.total_approved_reports).toBe(10001);
+    expect(stats.by_route).toEqual([{ route: '14', count: 10001 }]);
+    const csv = await worker.fetch(new Request('https://spotghostbuses.ie/api/export.csv?limit=1'), env);
+    expect(csv.headers.get('X-Total-Count')).toBe('10001');
+    expect(csv.headers.get('Link')).toContain('offset=1');
+  });
+
   it('returns healthy status and llms.txt', async () => {
     const env = makeEnv();
     const health = await worker.fetch(new Request('https://spotghostbuses.ie/api/health'), env);
@@ -283,7 +114,18 @@ describe('Cloudflare Worker API', () => {
     expect(first.status).toBe(201);
     const firstJson = await first.json();
     expect(firstJson.status).toBe('approved');
-    expect(firstJson.report.lat_coarse).toBe(53.278);
+    expect(firstJson.report).not.toHaveProperty('lat_coarse');
+    expect(await env.DB.prepare('SELECT lat_coarse, lon_coarse FROM reports WHERE id = ?').bind(firstJson.id).first())
+      .toEqual({ lat_coarse: null, lon_coarse: null });
+    await env.DB.prepare('UPDATE reports SET lat_coarse = ?, lon_coarse = ? WHERE id = ?')
+      .bind(53.278, -6.256, firstJson.id).run();
+    for (const path of ['/api/reports', '/api/export.json']) {
+      const data = await (await worker.fetch(new Request(`https://spotghostbuses.ie${path}`), env)).json();
+      expect(data.reports[0]).not.toHaveProperty('lat_coarse');
+      expect(data.reports[0]).not.toHaveProperty('lon_coarse');
+    }
+    const csv = await (await worker.fetch(new Request('https://spotghostbuses.ie/api/export.csv'), env)).text();
+    expect(csv).not.toMatch(/lat_coarse|lon_coarse|53\.278|-6\.256/);
 
     // Second identical submission from same device within 15 min is flagged duplicate (not double-counted)
     const dup = await worker.fetch(createReq(), env);
@@ -474,12 +316,14 @@ describe('Cloudflare Worker API', () => {
         headers: { 'Content-Type': 'application/json', 'X-Device-Token': 'dev-retry' },
         body: retryBody
       }),
-      env
+      { ...env, SUBMISSIONS_PAUSED: 'true', TURNSTILE_SECRET_KEY: 'test-secret', RATE_LIMIT_PER_HOUR: '1' }
     );
     expect(retry.status).toBe(200);
     const retryJson = await retry.json();
     expect(retryJson.id).toBe(clientUuid);
     expect(retryJson.idempotent).toBe(true);
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM moderation_log WHERE report_id = ?').bind(clientUuid).first())
+      .toEqual({ count: 1 });
 
     // Two distinct earlier incidents for the same route/stop/behaviour are both approved
     const morning = await worker.fetch(
