@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import worker from '../src/worker.js';
 
-const dashboard = readFileSync(new URL('../public/dashboard.html', import.meta.url), 'utf8');
+const dashboard = readFileSync(new URL('../public/dashboard.js', import.meta.url), 'utf8');
 const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 const contract = readFileSync(new URL('../docs/API-CONTRACT.md', import.meta.url), 'utf8');
 

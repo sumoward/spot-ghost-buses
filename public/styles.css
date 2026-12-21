@@ -87,7 +87,7 @@ a:focus-visible {
   min-height: 100svh;
   background:
     linear-gradient(180deg, rgba(11, 18, 26, 0.28) 0%, rgba(11, 18, 26, 0.05) 55%, rgba(11, 18, 26, 0.34) 100%),
-    url('/assets/stencil-storm.jpg') center bottom / cover no-repeat;
+    url('/assets/stencil-storm.webp') center bottom / cover no-repeat;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -395,7 +395,7 @@ a:focus-visible {
 .sheet {
   background:
     linear-gradient(180deg, rgba(11, 18, 26, 0.84) 0%, rgba(11, 18, 26, 0.92) 100%),
-    url('/assets/stencil-storm.jpg') center bottom / cover fixed no-repeat;
+    url('/assets/stencil-storm.webp') center bottom / cover fixed no-repeat;
   min-height: 100svh;
   padding: 16px 16px 120px;
 }
@@ -873,16 +873,17 @@ a:focus-visible {
 }
 
 .info-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
+  width: min(420px, calc(100% - 40px));
+  max-height: calc(100% - 40px);
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 0;
+}
+
+.info-modal-backdrop::backdrop {
   background: rgba(6, 10, 16, 0.72);
   backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
 }
 
 .info-modal-card {

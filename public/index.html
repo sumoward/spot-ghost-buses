@@ -41,14 +41,13 @@
               class="quick-stop-input"
               placeholder="e.g. 14, C1"
               autocomplete="off"
-              required
             >
           </div>
 
           <div class="quick-field">
             <div class="quick-spot-row">
               <label for="quick-stop" class="quick-spot-label">Stop <span class="quick-optional">(opt.)</span></label>
-              <button type="button" class="quick-gps-link" id="quick-gps-btn" aria-pressed="false" title="Attach coarse location (~100m)">
+              <button type="button" class="quick-gps-link" id="quick-gps-btn" aria-pressed="false" title="Suggest a nearby stop without sharing location">
                 <svg class="gps-icon" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
                 <span class="gps-btn-text">GPS</span>
               </button>
@@ -65,6 +64,8 @@
           </div>
         </div>
         <div class="quick-stop-hint" id="quick-stop-hint" aria-live="polite"></div>
+        <div class="quick-stop-hint" id="quick-gps-status" aria-live="polite"></div>
+        <div class="chip-row" id="quick-nearby-stops"></div>
 
         <button type="submit" class="btn btn-hero-now" id="quick-submit-btn">
           Ghost bus spotted
@@ -88,7 +89,7 @@
     </div>
   </header>
 
-  <div class="info-modal-backdrop" id="info-modal" role="dialog" aria-modal="true" aria-labelledby="info-modal-title" hidden>
+  <dialog class="info-modal-backdrop" id="info-modal" aria-labelledby="info-modal-title">
     <div class="info-modal-card">
       <div class="info-modal-head">
         <h2 id="info-modal-title">What is a ghost bus?</h2>
@@ -98,7 +99,7 @@
       <p class="muted">Spot Ghost Buses lets Dublin commuters log sightings in seconds with no account required. Community reports are published as open evidence (separate from official NTA cancellation figures).</p>
       <button type="button" class="btn btn-primary btn-small" id="info-ok-btn" style="width:100%; margin-top:8px;">Got it</button>
     </div>
-  </div>
+  </dialog>
 
   <div class="turnstile-bar" id="turnstile-bar" hidden>
     <div id="turnstile-container"></div>
@@ -123,9 +124,9 @@
 
       <nav class="tabs" role="tablist" aria-label="App sections">
         <button type="button" class="tab-btn" role="tab" id="tab-report" aria-controls="panel-report" aria-selected="true">Earlier / Details</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-tally" aria-controls="panel-tally" aria-selected="false">Public Tally</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-mine" aria-controls="panel-mine" aria-selected="false">My Reports</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-evidence" aria-controls="panel-evidence" aria-selected="false">Evidence &amp; Privacy</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-tally" aria-controls="panel-tally" aria-selected="false" tabindex="-1">Public Tally</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-mine" aria-controls="panel-mine" aria-selected="false" tabindex="-1">My Reports</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-evidence" aria-controls="panel-evidence" aria-selected="false" tabindex="-1">Evidence &amp; Privacy</button>
       </nav>
 
       <!-- TAB 1: REPORT -->
@@ -142,8 +143,6 @@
           <form id="report-form" novalidate>
             <input type="hidden" id="report-mode" value="now">
             <input type="hidden" id="stop-id" value="">
-            <input type="hidden" id="lat-coarse" value="">
-            <input type="hidden" id="lon-coarse" value="">
 
             <div class="field" id="gps-block">
               <div class="row-actions" style="margin-top:0">
@@ -252,9 +251,10 @@
           <div class="row-actions" style="margin-bottom:14px;">
             <button type="button" class="btn btn-secondary btn-small" id="refresh-tally-btn">Refresh tally</button>
             <a class="btn btn-secondary btn-small" href="/dashboard">Open dashboard</a>
-            <a class="btn btn-secondary btn-small" href="/api/export.csv" download>Download CSV</a>
-            <a class="btn btn-secondary btn-small" href="/api/export.json" download>Download JSON</a>
+            <a class="btn btn-secondary btn-small" href="/api/export.csv" download>Download CSV (first page)</a>
+            <a class="btn btn-secondary btn-small" href="/api/export.json" download>Download JSON (first page)</a>
           </div>
+          <p class="muted">Downloads include up to 500 reports. See the <a href="https://github.com/sumoward/spot-ghost-buses/blob/main/docs/API-CONTRACT.md#5-public-reads--exports">API documentation</a> for all pages.</p>
 
           <h3>Top reported stops</h3>
           <ul class="bar-list" id="tally-stops">
@@ -266,8 +266,9 @@
             <li class="muted">Loading public tally…</li>
           </ul>
 
-          <h3>By hour of day (Dublin time)</h3>
-          <div class="hour-chart hour-chart-sheet" id="tally-hours" role="img" aria-label="Sightings by hour of day in Dublin time"></div>
+          <h3>By hour of day (Dublin time, last 30 days)</h3>
+          <div class="hour-chart hour-chart-sheet" id="tally-hours" aria-hidden="true"></div>
+          <details><summary>Hourly report counts</summary><ul id="tally-hour-values"></ul></details>
 
           <h3>By behaviour</h3>
           <ul class="bar-list" id="tally-behaviours"></ul>
@@ -320,10 +321,11 @@
           <h2>Privacy &amp; GDPR (plain English)</h2>
           <ul class="evidence-list">
             <li><strong>No accounts, no emails, no tracking cookies.</strong></li>
-            <li><strong>Coarse location only:</strong> if you tap "Use my location", coordinates are rounded to ~100 metres before storage. You can always type a stop without sharing GPS.</li>
+            <li><strong>GPS stays on your device.</strong> Tap GPS to suggest a nearby stop. The stop you choose may be published with your report, but your coordinates are not sent or published.</li>
             <li><strong>Abuse prevention:</strong> IP addresses are never stored in plain text — only a salted SHA-256 hash used for rate-limiting and duplicate detection.</li>
             <li><strong>Retention:</strong> approved community reports are published as open public evidence; unapproved/pending/rejected rows are purged automatically after 90 days.</li>
           </ul>
+          <p><a href="/privacy">Read the full privacy policy</a>.</p>
         </div>
 
         <div class="card">
@@ -339,7 +341,7 @@
         </div>
 
         <p class="muted" style="text-align:center; font-size:0.78rem; margin-top:14px; opacity:0.65;">
-          <a href="/admin.html" style="color:var(--muted); font-weight:600; text-decoration:none;">Admin</a>
+          <a href="/admin" style="color:var(--muted); font-weight:600; text-decoration:none;">Admin</a>
         </p>
       </section>
     </div>
