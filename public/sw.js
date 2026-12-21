@@ -1,4 +1,5 @@
-const CACHE_NAME = 'spot-ghost-buses-v22';
+const CACHE_PREFIX = 'spot-ghost-buses-';
+const CACHE_NAME = 'spot-ghost-buses-v23';
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -27,7 +28,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then(keys => Promise.all(keys.filter(key => key.startsWith('spot-ghost-buses-v') && key !== CACHE_NAME)
+      .then(keys => Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
         .map(key => caches.delete(key))))
       .then(() => self.clients.claim())
   );
