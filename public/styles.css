@@ -83,7 +83,7 @@ a:focus-visible {
 .hero-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px;
   max-width: 520px;
   width: 100%;
