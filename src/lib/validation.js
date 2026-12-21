@@ -162,9 +162,11 @@ export function needsManualModeration(report) {
   return { flagged: false, reason: '' };
 }
 
-export function buildDedupeKey({ route, stop_name, behaviour, device_token_hash, ip_hash }) {
+export function buildDedupeKey({ route, stop_name, behaviour, occurred_at, device_token_hash, ip_hash }) {
   const actor = device_token_hash || ip_hash || 'anon';
-  return `${route}|${stop_name.toLowerCase()}|${behaviour}|${actor}`;
+  const occurredMs = occurred_at ? new Date(occurred_at).getTime() : 0;
+  const bucket = Number.isFinite(occurredMs) && occurredMs > 0 ? Math.floor(occurredMs / (15 * 60 * 1000)) : 0;
+  return `${route}|${stop_name.toLowerCase()}|${behaviour}|${bucket}|${actor}`;
 }
 
 /**
@@ -205,7 +207,11 @@ export function parseAgentLine(rawText) {
 }
 
 export function csvEscape(value) {
-  const str = value === null || value === undefined ? '' : String(value);
+  let str = value === null || value === undefined ? '' : String(value);
+  // Prevent spreadsheet formula injection (CSV injection)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

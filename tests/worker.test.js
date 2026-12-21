@@ -38,6 +38,11 @@ function createMockDb() {
           const hit = reports.find((r) => r.dedupe_key === key && r.created_at >= since && r.status !== 'withdrawn');
           return { results: hit ? [{ id: hit.id }] : [] };
         }
+        if (q.startsWith('SELECT id, created_at, status, device_token_hash FROM reports WHERE id = ?')) {
+          const [id] = this._binds;
+          const hit = reports.find((r) => r.id === id);
+          return { results: hit ? [hit] : [] };
+        }
         if (q.startsWith('SELECT id, created_at, device_token_hash, ip_hash, status FROM reports WHERE id = ?')) {
           const [id] = this._binds;
           const hit = reports.find((r) => r.id === id);
@@ -134,6 +139,20 @@ function createMockDb() {
           if (!hit) return { meta: { changes: 0 } };
           hit.status = status;
           return { meta: { changes: 1 } };
+        }
+        if (q.startsWith('DELETE FROM moderation_log WHERE report_id IN')) {
+          const [cutoff] = this._binds;
+          const expiredIds = new Set(
+            reports.filter((r) => r.status !== 'approved' && r.created_at < cutoff).map((r) => r.id)
+          );
+          let removed = 0;
+          for (let i = moderationLog.length - 1; i >= 0; i--) {
+            if (expiredIds.has(moderationLog[i][0])) {
+              moderationLog.splice(i, 1);
+              removed++;
+            }
+          }
+          return { meta: { changes: removed } };
         }
         if (q.startsWith('DELETE FROM reports WHERE status IN')) {
           const [cutoff] = this._binds;
@@ -239,7 +258,17 @@ describe('Cloudflare Worker API', () => {
     const statsBeforeUndo = await (await worker.fetch(new Request('https://spotghostbuses.ie/api/stats'), env)).json();
     expect(statsBeforeUndo.total_approved_reports).toBe(1);
 
-    // Undo withdraws the first report
+    // Another device on the same shared IP cannot withdraw the first report
+    const hijack = await worker.fetch(
+      new Request(`https://spotghostbuses.ie/api/reports/${firstJson.id}`, {
+        method: 'DELETE',
+        headers: { 'X-Device-Token': 'dev-other', 'CF-Connecting-IP': '203.0.113.10' }
+      }),
+      env
+    );
+    expect(hijack.status).toBe(403);
+
+    // Undo withdraws the first report from the original device
     const undo = await worker.fetch(
       new Request(`https://spotghostbuses.ie/api/reports/${firstJson.id}`, {
         method: 'DELETE',
@@ -273,9 +302,16 @@ describe('Cloudflare Worker API', () => {
     const created = await res.json();
     expect(created.status).toBe('pending');
 
-    // Unauthenticated admin request rejected
+    // Unauthenticated admin request and spoofed CF-Access header are both rejected
     const unauth = await worker.fetch(new Request('https://spotghostbuses.ie/api/admin/reports?status=pending'), env);
     expect(unauth.status).toBe(401);
+    const spoofed = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/admin/reports?status=pending', {
+        headers: { 'Cf-Access-Authenticated-User-Email': 'attacker@example.com' }
+      }),
+      env
+    );
+    expect(spoofed.status).toBe(401);
 
     // Admin approves
     const approve = await worker.fetch(
@@ -338,5 +374,73 @@ describe('Cloudflare Worker API', () => {
       pausedEnv
     );
     expect(paused.status).toBe(503);
+  });
+
+  it('supports idempotent outbox retries and distinct earlier incidents', async () => {
+    const env = makeEnv();
+    const clientUuid = '11111111-1111-4111-8111-111111111111';
+
+    const retryBody = JSON.stringify({
+      client_id: clientUuid,
+      report_mode: 'now',
+      route: '14',
+      stop_name: 'Dundrum Main St (Town Centre)',
+      behaviour: 'disappeared'
+    });
+
+    const first = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': 'dev-retry' },
+        body: retryBody
+      }),
+      env
+    );
+    expect(first.status).toBe(201);
+
+    const retry = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': 'dev-retry' },
+        body: retryBody
+      }),
+      env
+    );
+    expect(retry.status).toBe(200);
+    const retryJson = await retry.json();
+    expect(retryJson.id).toBe(clientUuid);
+    expect(retryJson.idempotent).toBe(true);
+
+    // Two distinct earlier incidents for the same route/stop/behaviour are both approved
+    const morning = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': 'dev-later' },
+        body: JSON.stringify({
+          report_mode: 'later',
+          occurred_at: new Date(Date.now() - 8 * 3600_000).toISOString(),
+          route: '14',
+          stop_name: 'Ballinteer (Broadford Rd)',
+          behaviour: 'disappeared'
+        })
+      }),
+      env
+    );
+    const evening = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Token': 'dev-later' },
+        body: JSON.stringify({
+          report_mode: 'later',
+          occurred_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+          route: '14',
+          stop_name: 'Ballinteer (Broadford Rd)',
+          behaviour: 'disappeared'
+        })
+      }),
+      env
+    );
+    expect((await morning.json()).status).toBe('approved');
+    expect((await evening.json()).status).toBe('approved');
   });
 });

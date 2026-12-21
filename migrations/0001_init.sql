@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS moderation_log (
   actor TEXT NOT NULL,
   reason TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
-  FOREIGN KEY (report_id) REFERENCES reports(id)
+  FOREIGN KEY (report_id) REFERENCES reports(id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_moderation_report ON moderation_log (report_id, created_at DESC);

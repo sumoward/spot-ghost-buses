@@ -91,7 +91,7 @@ describe('validation & helpers', () => {
     expect(parsed.payload.note).toBe('Vanished at 1 min');
   });
 
-  it('serializes CSV with proper quoting', () => {
+  it('serializes CSV with proper quoting and neutralizes formula injection', () => {
     const csv = reportsToCsv([
       {
         id: '1',
@@ -103,14 +103,14 @@ describe('validation & helpers', () => {
         stop_name: 'Ballinteer, "Broadford"',
         direction: 'Northbound',
         behaviour: 'disappeared',
-        note: 'Vanished, never came',
+        note: '=HYPERLINK("http://evil.example","click")',
         lat_coarse: 53.278,
         lon_coarse: -6.256,
         source: 'pwa'
       }
     ]);
     expect(csv).toContain('"Ballinteer, ""Broadford"""');
-    expect(csv).toContain('"Vanished, never came"');
+    expect(csv).toContain('"\'=HYPERLINK(""http://evil.example"",""click"")"');
   });
 
   it('finds nearest Dublin stops and searches by name/code/route', () => {
@@ -120,12 +120,35 @@ describe('validation & helpers', () => {
     expect(searchStops('Dundrum')[0].stop_name).toContain('Dundrum');
   });
 
-  it('rounds coarse coords and builds dedupe keys deterministically', () => {
+  it('rounds coarse coords and builds dedupe keys with incident time buckets', () => {
     expect(roundCoarseCoord(53.349812)).toBe(53.35);
     expect(roundCoarseCoord(null)).toBeNull();
-    const k1 = buildDedupeKey({ route: '14', stop_name: 'Dundrum', behaviour: 'disappeared', device_token_hash: 'abc', ip_hash: 'def' });
-    const k2 = buildDedupeKey({ route: '14', stop_name: 'dundrum', behaviour: 'disappeared', device_token_hash: 'abc', ip_hash: 'xyz' });
+    const k1 = buildDedupeKey({
+      route: '14',
+      stop_name: 'Dundrum',
+      behaviour: 'disappeared',
+      occurred_at: '2026-12-21T08:15:00Z',
+      device_token_hash: 'abc',
+      ip_hash: 'def'
+    });
+    const k2 = buildDedupeKey({
+      route: '14',
+      stop_name: 'dundrum',
+      behaviour: 'disappeared',
+      occurred_at: '2026-12-21T08:20:00Z',
+      device_token_hash: 'abc',
+      ip_hash: 'xyz'
+    });
+    const k3 = buildDedupeKey({
+      route: '14',
+      stop_name: 'Dundrum',
+      behaviour: 'disappeared',
+      occurred_at: '2026-12-21T17:30:00Z',
+      device_token_hash: 'abc',
+      ip_hash: 'def'
+    });
     expect(k1).toBe(k2);
+    expect(k1).not.toBe(k3);
     const { day } = getDublinHourAndDay('2026-12-21T08:15:00Z');
     expect(day).toBe('2026-12-21');
   });

@@ -45,7 +45,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    caches.match(request).then((cached) => {
+    caches.match(request, { ignoreSearch: true }).then((cached) => {
       const networkFetch = fetch(request)
         .then((res) => {
           if (res && res.status === 200 && url.origin === self.location.origin) {
@@ -54,7 +54,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => cached);
+        .catch(() => cached || (request.mode === 'navigate' ? caches.match('/index.html') : undefined));
       return cached || networkFetch;
     })
   );

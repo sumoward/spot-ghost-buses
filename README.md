@@ -61,7 +61,7 @@ npm test
 Download the official TFI GTFS zip, unzip it, and generate a D1 seed migration:
 
 ```bash
-npm run gtfs:import -- /path/to/gtfs-folder > migrations/0002_gtfs_seed.sql
+node scripts/import-gtfs.mjs /path/to/gtfs-folder > migrations/0002_gtfs_seed.sql
 npm run db:migrate:local
 ```
 

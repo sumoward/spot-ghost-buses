@@ -64,18 +64,32 @@ async function verifyTurnstile(token, ip, env) {
   return { ok: true };
 }
 
+function timingSafeEqualStr(a, b) {
+  const strA = String(a || '');
+  const strB = String(b || '');
+  const len = Math.max(strA.length, strB.length);
+  let diff = strA.length ^ strB.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (strA.charCodeAt(i) || 0) ^ (strB.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
 function isAdminAuthorized(request, env) {
+  if (!env?.ADMIN_TOKEN) {
+    return { ok: false, actor: null };
+  }
+  const auth = request.headers.get('Authorization') || '';
+  const prefix = 'Bearer ';
+  if (!auth.startsWith(prefix)) {
+    return { ok: false, actor: null };
+  }
+  const token = auth.slice(prefix.length);
+  if (!timingSafeEqualStr(token, env.ADMIN_TOKEN)) {
+    return { ok: false, actor: null };
+  }
   const cfEmail = request.headers.get('Cf-Access-Authenticated-User-Email');
-  if (cfEmail) {
-    return { ok: true, actor: cfEmail };
-  }
-  if (env?.ADMIN_TOKEN) {
-    const auth = request.headers.get('Authorization') || '';
-    if (auth === `Bearer ${env.ADMIN_TOKEN}`) {
-      return { ok: true, actor: 'admin-token' };
-    }
-  }
-  return { ok: false, actor: null };
+  return { ok: true, actor: cfEmail || 'admin-token' };
 }
 
 async function getStopsCatalog(env) {
@@ -145,10 +159,49 @@ async function handleCreateReport(request, env, rawPayload) {
   }
 
   const report = validation.value;
+
+  // Idempotent outbox retry: if client_id is a valid UUID and already exists for this device, return it
+  const rawClientId = String(rawPayload?.client_id || '').trim();
+  const clientId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawClientId)
+    ? rawClientId.toLowerCase()
+    : null;
+
+  let resolvedId = clientId || crypto.randomUUID();
+  if (clientId) {
+    const existingById = await env.DB.prepare(
+      'SELECT id, created_at, status, device_token_hash FROM reports WHERE id = ?'
+    )
+      .bind(clientId)
+      .first();
+    if (existingById) {
+      if (existingById.device_token_hash === device_token_hash) {
+        return json(
+          {
+            ok: true,
+            id: existingById.id,
+            status: existingById.status,
+            duplicate: existingById.status === 'duplicate',
+            idempotent: true,
+            created_at: existingById.created_at,
+            report: {
+              id: existingById.id,
+              created_at: existingById.created_at,
+              ...report,
+              status: existingById.status
+            }
+          },
+          200
+        );
+      }
+      resolvedId = crypto.randomUUID();
+    }
+  }
+
   const dedupe_key = buildDedupeKey({
     route: report.route,
     stop_name: report.stop_name,
     behaviour: report.behaviour,
+    occurred_at: report.occurred_at,
     device_token_hash,
     ip_hash
   });
@@ -187,7 +240,7 @@ async function handleCreateReport(request, env, rawPayload) {
     modReason = 'manual_moderation_enabled';
   }
 
-  const id = crypto.randomUUID();
+  const id = resolvedId;
   const created_at = now.toISOString();
 
   await env.DB.prepare(
@@ -248,11 +301,10 @@ async function handleWithdrawReport(request, env, id) {
   }
   const salt = env?.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
   const deviceToken = String(request.headers.get('X-Device-Token') || '').trim();
-  const ip = getClientIp(request);
-  const ip_hash = await sha256Hex(`${salt}:${ip}`);
-  const device_token_hash = deviceToken
-    ? await sha256Hex(`${salt}:device:${deviceToken}`)
-    : ip_hash;
+  if (!deviceToken) {
+    return json({ ok: false, error: 'Missing device token.' }, 403);
+  }
+  const device_token_hash = await sha256Hex(`${salt}:device:${deviceToken}`);
 
   const row = await env.DB.prepare(
     'SELECT id, created_at, device_token_hash, ip_hash, status FROM reports WHERE id = ?'
@@ -263,7 +315,7 @@ async function handleWithdrawReport(request, env, id) {
   if (!row) {
     return json({ ok: false, error: 'Report not found.' }, 404);
   }
-  if (row.device_token_hash !== device_token_hash && row.ip_hash !== ip_hash) {
+  if (row.device_token_hash !== device_token_hash) {
     return json({ ok: false, error: 'Only the device that submitted this report can undo it.' }, 403);
   }
 
@@ -640,6 +692,11 @@ export default {
     if (!env?.DB) return;
     const days = Math.max(7, Number(env?.PENDING_RETENTION_DAYS || 90));
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    await env.DB.prepare(
+      "DELETE FROM moderation_log WHERE report_id IN (SELECT id FROM reports WHERE status IN ('pending', 'rejected', 'duplicate', 'withdrawn') AND created_at < ?)"
+    )
+      .bind(cutoff)
+      .run();
     await env.DB.prepare(
       "DELETE FROM reports WHERE status IN ('pending', 'rejected', 'duplicate', 'withdrawn') AND created_at < ?"
     )

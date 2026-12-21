@@ -121,6 +121,9 @@ let usualJourney = loadJson(STORAGE_KEYS.usual, null);
 let undoTimer = null;
 let lastSubmittedLocalId = null;
 let deferredInstallPrompt = null;
+let turnstileSiteKey = '';
+let turnstileToken = '';
+let turnstileWidgetId = null;
 
 // --- Toast & 10-second Undo ---
 function showToast(message, { isError = false, undoLocalId = null } = {}) {
@@ -156,21 +159,30 @@ async function handleUndo() {
   if (idx === -1) return;
 
   const target = myReports[idx];
-  myReports.splice(idx, 1);
-  saveJson(STORAGE_KEYS.reports, myReports);
-  renderMyReports();
-
-  if (target.server_id && navigator.onLine) {
+  if (target.server_id) {
+    if (!navigator.onLine) {
+      showToast('Offline — cannot undo an already-synced report until you reconnect.', { isError: true });
+      return;
+    }
     try {
-      await fetch(`/api/reports/${encodeURIComponent(target.server_id)}`, {
+      const res = await fetch(`/api/reports/${encodeURIComponent(target.server_id)}`, {
         method: 'DELETE',
         headers: { 'X-Device-Token': getDeviceToken() }
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Could not undo report on server.', { isError: true });
+        return;
+      }
     } catch {
-      // Ignore network errors during undo
+      showToast('Connection failed — report was not undone on server. Try again.', { isError: true });
+      return;
     }
   }
 
+  myReports.splice(idx, 1);
+  saveJson(STORAGE_KEYS.reports, myReports);
+  renderMyReports();
   showToast('Report undone.');
   refreshPublicTally();
 }
@@ -203,6 +215,11 @@ function setReportMode(mode, { scrollToForm = false, autoGps = false } = {}) {
   $('when-block').hidden = !isLater;
 
   if (isLater) {
+    // Clear live GPS coordinates so earlier incidents never leak current location
+    $('lat-coarse').value = '';
+    $('lon-coarse').value = '';
+    $('gps-status').textContent = '';
+    $('nearby-stops').innerHTML = '';
     $('form-heading').textContent = 'Report a ghost bus from earlier';
     $('form-subtext').textContent = 'Pick roughly when it happened, choose the route and stop, and submit.';
     if (!$('occurred-at').value) {
@@ -447,6 +464,7 @@ async function sendToServer(record) {
         'X-Device-Token': getDeviceToken()
       },
       body: JSON.stringify({
+        client_id: record.local_id,
         report_mode: record.report_mode,
         occurred_at: record.occurred_at,
         route: record.route,
@@ -455,19 +473,72 @@ async function sendToServer(record) {
         direction: record.direction || '',
         behaviour: record.behaviour,
         note: record.note || '',
-        lat_coarse: record.lat_coarse ?? null,
-        lon_coarse: record.lon_coarse ?? null,
+        lat_coarse: record.report_mode === 'now' ? (record.lat_coarse ?? null) : null,
+        lon_coarse: record.report_mode === 'now' ? (record.lon_coarse ?? null) : null,
         source: record.source || 'pwa',
-        device_token: getDeviceToken()
+        device_token: getDeviceToken(),
+        turnstile_token: turnstileToken || undefined
       })
     });
     const data = await res.json().catch(() => ({}));
+    resetTurnstile();
     if (!res.ok) {
       return { ok: false, networkError: res.status >= 500, error: data.error || `Error ${res.status}` };
     }
     return { ok: true, id: data.id, status: data.status };
   } catch {
     return { ok: false, networkError: true, error: 'Network error' };
+  }
+}
+
+function resetTurnstile() {
+  turnstileToken = '';
+  if (turnstileWidgetId !== null && window.turnstile) {
+    try {
+      window.turnstile.reset(turnstileWidgetId);
+    } catch {
+      // Ignore widget reset errors
+    }
+  }
+}
+
+async function initTurnstile() {
+  try {
+    const res = await fetch('/api/health');
+    if (!res.ok) return;
+    const data = await res.json();
+    turnstileSiteKey = String(data.turnstile_site_key || '').trim();
+    if (!turnstileSiteKey) return;
+
+    const container = $('turnstile-container');
+    container.hidden = false;
+
+    const renderWidget = () => {
+      if (!window.turnstile || turnstileWidgetId !== null) return;
+      turnstileWidgetId = window.turnstile.render(container, {
+        sitekey: turnstileSiteKey,
+        callback: (token) => {
+          turnstileToken = token;
+        },
+        'expired-callback': () => {
+          turnstileToken = '';
+        }
+      });
+    };
+
+    if (window.turnstile) {
+      renderWidget();
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.async = true;
+    script.defer = true;
+    script.onload = renderWidget;
+    document.head.appendChild(script);
+  } catch {
+    // Ignore offline health check failure
   }
 }
 
@@ -543,7 +614,8 @@ function exportMyCsv() {
     return;
   }
   const esc = (v) => {
-    const s = String(v ?? '');
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const headers = ['occurred_at', 'report_mode', 'route', 'stop_name', 'direction', 'behaviour', 'note', 'status'];
@@ -680,6 +752,7 @@ function init() {
   renderMyReports();
   updateNetStatus();
   setupInstallBanner();
+  initTurnstile();
 
   if (usualJourney) {
     setRouteValue(usualJourney.route);
@@ -712,6 +785,11 @@ function init() {
   $('undo-btn').onclick = handleUndo;
 
   $('route').addEventListener('input', (e) => renderDirectionChips(e.target.value));
+  $('stop-name').addEventListener('input', (e) => {
+    const typed = e.target.value.trim().toLowerCase();
+    const exact = SEED_STOPS.find((s) => s.stop_name.toLowerCase() === typed);
+    $('stop-id').value = exact ? exact.stop_id : '';
+  });
 
   document.querySelectorAll('[data-preset]').forEach((btn) => {
     btn.onclick = () => {
@@ -760,8 +838,8 @@ function init() {
       direction: $('direction').value.trim(),
       behaviour: $('behaviour').value,
       note: $('note').value.trim(),
-      lat_coarse: $('lat-coarse').value ? Number($('lat-coarse').value) : null,
-      lon_coarse: $('lon-coarse').value ? Number($('lon-coarse').value) : null,
+      lat_coarse: mode === 'now' && $('lat-coarse').value ? Number($('lat-coarse').value) : null,
+      lon_coarse: mode === 'now' && $('lon-coarse').value ? Number($('lon-coarse').value) : null,
       source: 'pwa'
     };
 
@@ -811,9 +889,15 @@ function init() {
           'Content-Type': 'application/json',
           'X-Device-Token': getDeviceToken()
         },
-        body: JSON.stringify({ text: line, source: 'paste', device_token: getDeviceToken() })
+        body: JSON.stringify({
+          text: line,
+          source: 'paste',
+          device_token: getDeviceToken(),
+          turnstile_token: turnstileToken || undefined
+        })
       });
       const data = await res.json();
+      resetTurnstile();
       if (!res.ok) {
         showToast(data.error || 'Could not parse one-line report.', { isError: true });
         return;
