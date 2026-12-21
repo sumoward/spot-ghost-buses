@@ -102,8 +102,10 @@ function toDatetimeLocalValue(date) {
 }
 
 function reportIncidentTime(mode, when, originalReport) {
-  const originalTime = originalReport?.report_mode === mode ? originalReport.occurred_at : null;
-  if (mode === 'now') return originalTime || new Date().toISOString();
+  const originalTime = originalReport?.occurred_at;
+  if (mode === 'now') {
+    return (originalReport?.report_mode === 'now' && originalTime) || new Date().toISOString();
+  }
   if (originalTime && when === toDatetimeLocalValue(new Date(originalTime))) return originalTime;
   const date = new Date(when);
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;

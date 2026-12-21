@@ -19,7 +19,14 @@ it('preserves the exact incident time of an edited report unless the date is cha
   expect(reportIncidentTime('now', changed, live)).toBe(original);
   expect(reportIncidentTime('later', displayed, earlier)).toBe(original);
   expect(reportIncidentTime('later', changed, earlier)).toBe('2026-12-20T13:10:00.000Z');
-  expect(reportIncidentTime('later', displayed, live)).toBe(new Date(displayed).toISOString());
+  expect(reportIncidentTime('later', displayed, live)).toBe(original);
+  expect(reportIncidentTime('later', changed, live)).toBe('2026-12-20T13:10:00.000Z');
+});
+
+it('keeps the original instant when switching to an unchanged Earlier time during Dublin clock rollback', () => {
+  const original = { report_mode: 'now', occurred_at: '2026-10-25T01:30:45.123Z' };
+  const prefilled = toDatetimeLocalValue(new Date(original.occurred_at));
+  expect(reportIncidentTime('later', prefilled, original)).toBe(original.occurred_at);
 });
 
 it('uses the current time when changing a failed earlier report to Now', () => {
