@@ -929,7 +929,7 @@ function init() {
   });
 
   $('hero-later-btn').onclick = () => {
-    if ($('quick-stop').value && !$('stop-name').value) {
+    if ($('quick-stop').value) {
       const resolved = resolveStopInput($('quick-stop').value);
       if (resolved) {
         $('stop-name').value = resolved.stop_name;
