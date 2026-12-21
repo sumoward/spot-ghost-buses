@@ -1,1 +1,23 @@
-Spot Ghost Buses: submit ghost bus reports as GHOST route=14 stop="name" behaviour=disappeared time=ISO8601. See docs/BUILD-SPEC.md for API.
+# Spot Ghost Buses — AI Agent Instructions
+
+Submit community reports of Dublin ghost buses (buses shown on TFI Live or stop displays that vanish or never arrive).
+Public counts are community reports, never official NTA cancellation statistics.
+
+## One-line submission format
+POST /api/agent (Content-Type: text/plain)
+
+GHOST route=14 stop="Ballinteer (Broadford Rd)" behaviour=disappeared direction="Northbound" time=2026-12-21T08:15:00Z note="Counted down to 1 min then vanished"
+
+Allowed behaviours: disappeared | shown_never_came | never_came | drove_past_full
+Omit time= for a live "now" report; provide ISO-8601 time= for an earlier incident.
+
+## Open data endpoints
+- GET /api/stats
+- GET /api/reports?route=14&limit=50
+- GET /api/export.csv
+- GET /api/export.json
+- GET /api/stops/nearby?lat=53.2782&lon=-6.2564
+- GET /api/health
+
+## Evidence archive
+https://github.com/sumoward/dublin-ghost-buses
