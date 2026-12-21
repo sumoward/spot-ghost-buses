@@ -49,7 +49,7 @@ export function createOutbox({ indexedDB, readLegacy, clearLegacy, newId }) {
     }
     await done;
     if (legacy) {
-      try { clearLegacy?.(legacy); } catch {}
+      try { clearLegacy?.(legacy, deviceToken); } catch {}
     }
     return { db, deviceToken };
   }

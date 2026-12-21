@@ -77,10 +77,10 @@ const outbox = createOutbox({
       reports: rawReports ? JSON.parse(rawReports) : []
     };
   },
-  clearLegacy: ({ rawReports, deviceToken }) => {
+  clearLegacy: ({ rawReports }, deviceToken) => {
+    if (!localStorage.getItem('sgb_device_token')) localStorage.setItem('sgb_device_token', deviceToken);
     if (localStorage.getItem('sgb_my_reports') !== rawReports) return;
     localStorage.removeItem('sgb_my_reports');
-    if (localStorage.getItem('sgb_device_token') === deviceToken) localStorage.removeItem('sgb_device_token');
   }
 });
 const reportChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sgb-reports') : null;
