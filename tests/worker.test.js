@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 function createTestDb() {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
-  for (const migration of ['0001_init.sql', '0002_indexes.sql']) {
+  for (const migration of ['0001_init.sql', '0002_indexes.sql', '0004_report_cancellations.sql']) {
     db.exec(readFileSync(new URL(`../migrations/${migration}`, import.meta.url), 'utf8'));
   }
 
@@ -52,6 +52,41 @@ function makeEnv(overrides = {}) {
 }
 
 describe('Cloudflare Worker API', () => {
+  it('honours pending Undo before a delayed submission reaches its database write', async () => {
+    const env = makeEnv();
+    const base = 'https://spotghostbuses.ie/api/reports';
+    const id = '11111111-1111-4111-8111-111111111111';
+    const device = 'delayed-submit-device';
+    const batch = env.DB.batch;
+    let releaseInsert;
+    const canInsert = new Promise(resolve => { releaseInsert = resolve; });
+    let insertReached;
+    const waitingToInsert = new Promise(resolve => { insertReached = resolve; });
+    env.DB.batch = async statements => {
+      if (insertReached) {
+        insertReached();
+        insertReached = null;
+        await canInsert;
+      }
+      return batch(statements);
+    };
+    const create = worker.fetch(new Request(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': device },
+      body: JSON.stringify({ client_id: id, route: '14', behaviour: 'disappeared' })
+    }), env);
+    await waitingToInsert;
+    const cancel = await worker.fetch(new Request(`${base}/${id}?pending=1`, {
+      method: 'DELETE', headers: { 'X-Device-Token': device }
+    }), env);
+    releaseInsert();
+    const delayedResponse = await create;
+    const published = await (await worker.fetch(new Request(base), env)).json();
+    expect(published.reports).toEqual([]);
+    expect(cancel.status).toBe(200);
+    expect(delayedResponse.status).toBe(409);
+  });
+
   it('returns structured validation errors rather than SQLite failures', async () => {
     const env = makeEnv();
     for (const path of ['/api/reports?limit=oops', '/api/export.csv?offset=1.5', '/api/export.json?from=2026-02-30',

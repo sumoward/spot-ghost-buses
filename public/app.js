@@ -742,9 +742,10 @@ async function cancelReport(id) {
 }
 
 async function completeCancellation(record, deviceToken) {
+  const pending = !record.server_id;
   let res;
   try {
-    res = await fetch(`/api/reports/${encodeURIComponent(record.server_id || record.local_id)}`, {
+    res = await fetch(`/api/reports/${encodeURIComponent(record.server_id || record.local_id)}${pending ? '?pending=1' : ''}`, {
       method: 'DELETE',
       headers: { 'X-Device-Token': deviceToken },
       signal: AbortSignal.timeout(15000)
@@ -752,11 +753,11 @@ async function completeCancellation(record, deviceToken) {
   } catch {
     // Keep the request queued for the next connection.
   }
-  if (res?.ok || res?.status === 404) {
+  if (res?.ok || (!pending && res?.status === 404)) {
     await outbox.change(record.local_id, () => null);
     showToast('Report undone.');
     refreshPublicTally();
-  } else if (res && res.status < 500 && res.status !== 429) {
+  } else if (res && res.status < 500 && res.status !== 429 && res.status !== 404) {
     const data = await res.json().catch(() => ({}));
     await outbox.change(record.local_id, current => ({
       ...current, cancel_requested: false, delivery: 'cancel_failed', error: data.error || 'Could not withdraw report.'

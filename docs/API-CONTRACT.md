@@ -189,6 +189,8 @@ GHOST route=14 stop="Ballinteer (Broadford Rd)" behaviour=disappeared direction=
 { "ok": true, "id": "uuid", "status": "withdrawn" }
 ```
 
+When the client has not received a submission response, it sends `?pending=1` with its UUID and device token. This records a cancellation even if the report has not arrived yet, so a delayed submission with that ID and device cannot publish. The cancellation uses the same retention period as withdrawn reports. Apply the D1 migrations before deploying the Worker.
+
 ---
 
 ## 5. Public queries & exports

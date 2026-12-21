@@ -28,6 +28,8 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY'
 };
 
+const CLIENT_REPORT_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
@@ -250,7 +252,7 @@ async function handleCreateReport(request, env, rawPayload) {
     ? await sha256Hex(`${env.DEVICE_HASH_SALT || salt}:device:${deviceToken}`)
     : ip_hash;
   const rawClientId = typeof rawPayload.client_id === 'string' ? rawPayload.client_id.trim() : '';
-  const clientId = deviceToken && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawClientId)
+  const clientId = deviceToken && CLIENT_REPORT_ID.test(rawClientId)
     ? rawClientId.toLowerCase()
     : null;
   if (clientId) {
@@ -372,7 +374,9 @@ async function handleCreateReport(request, env, rawPayload) {
       id, created_at, occurred_at, report_mode, route, stop_id, stop_name,
       direction, behaviour, note, lat_coarse, lon_coarse, source, status,
       dedupe_key, ip_hash, device_token_hash
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`
+    ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM report_cancellations WHERE report_id = ? AND device_token_hash = ?)
+    ON CONFLICT(id) DO NOTHING`
   )
     .bind(
       id,
@@ -391,6 +395,8 @@ async function handleCreateReport(request, env, rawPayload) {
       status,
       dedupe_key,
       ip_hash,
+      device_token_hash,
+      id,
       device_token_hash
     );
   const [inserted] = await env.DB.batch([
@@ -426,7 +432,7 @@ function payloadForResponse({ lat_coarse, lon_coarse, ...report }) {
   return report;
 }
 
-async function handleWithdrawReport(request, env, id) {
+async function handleWithdrawReport(request, env, id, pending) {
   if (!env?.DB) {
     return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
   }
@@ -438,26 +444,29 @@ async function handleWithdrawReport(request, env, id) {
   const device_token_hash = await sha256Hex(`${salt}:device:${deviceToken}`);
 
   const row = await env.DB.prepare(
-    'SELECT id, created_at, device_token_hash, ip_hash, status FROM reports WHERE id = ?'
+    'SELECT created_at, device_token_hash FROM reports WHERE id = ?'
   )
     .bind(id)
     .first();
 
-  if (!row) {
+  if (!row && !pending) {
     return json({ ok: false, error: 'Report not found.' }, 404);
   }
-  if (row.device_token_hash !== device_token_hash) {
+  if (row && row.device_token_hash !== device_token_hash) {
     return json({ ok: false, error: 'Only the device that submitted this report can undo it.' }, 403);
   }
 
-  const ageMs = Date.now() - new Date(row.created_at).getTime();
-  if (ageMs > 5 * 60 * 1000) {
+  if (row && Date.now() - Date.parse(row.created_at) > 5 * 60 * 1000) {
     return json({ ok: false, error: 'Undo window has expired.' }, 409);
   }
 
   const nowIso = new Date().toISOString();
   await env.DB.batch([
-    env.DB.prepare("UPDATE reports SET status = 'withdrawn' WHERE id = ? AND status != 'withdrawn'").bind(id),
+    ...(pending ? [env.DB.prepare(
+      'INSERT INTO report_cancellations (report_id, device_token_hash, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING'
+    ).bind(id, device_token_hash, nowIso)] : []),
+    env.DB.prepare("UPDATE reports SET status = 'withdrawn' WHERE id = ? AND device_token_hash = ? AND status != 'withdrawn'")
+      .bind(id, device_token_hash),
     env.DB.prepare(
       "INSERT INTO moderation_log (report_id, action, actor, reason, created_at) SELECT ?, 'withdraw', 'submitter', 'undo', ? WHERE changes() = 1"
     ).bind(id, nowIso)
@@ -868,7 +877,9 @@ export default {
 
     const reportDeleteMatch = pathname.match(/^\/api\/reports\/([a-f0-9-]{8,64})$/i);
     if (reportDeleteMatch && request.method === 'DELETE') {
-      return handleWithdrawReport(request, env, reportDeleteMatch[1]);
+      const id = reportDeleteMatch[1];
+      const pending = url.searchParams.get('pending') === '1' && CLIENT_REPORT_ID.test(id);
+      return handleWithdrawReport(request, env, pending ? id.toLowerCase() : id, pending);
     }
 
     if (pathname === '/api/agent' && request.method === 'POST') {
@@ -1005,5 +1016,6 @@ export default {
     )
       .bind(cutoff)
       .run();
+    await env.DB.prepare('DELETE FROM report_cancellations WHERE created_at < ?').bind(cutoff).run();
   }
 };
