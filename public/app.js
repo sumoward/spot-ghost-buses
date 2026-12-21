@@ -933,8 +933,10 @@ function init() {
 
   $('quick-route').addEventListener('input', (e) => {
     const val = e.target.value;
+    const prevRoute = $('route').value.trim().toUpperCase();
+    const nextRoute = val.trim().toUpperCase();
     $('route').value = val;
-    $('direction').value = '';
+    if (prevRoute !== nextRoute) $('direction').value = '';
     renderDirectionChips(val);
   });
 
@@ -999,9 +1001,12 @@ function init() {
   $('undo-btn').onclick = handleUndo;
 
   $('route').addEventListener('input', (e) => {
-    $('quick-route').value = e.target.value;
-    $('direction').value = '';
-    renderDirectionChips(e.target.value);
+    const val = e.target.value;
+    const prevRoute = $('quick-route').value.trim().toUpperCase();
+    const nextRoute = val.trim().toUpperCase();
+    $('quick-route').value = val;
+    if (prevRoute !== nextRoute) $('direction').value = '';
+    renderDirectionChips(val);
   });
   $('stop-name').addEventListener('input', (e) => {
     $('lat-coarse').value = '';
