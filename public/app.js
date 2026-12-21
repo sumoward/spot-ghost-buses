@@ -900,6 +900,9 @@ function init() {
     $('lat-coarse').value = '';
     $('lon-coarse').value = '';
     renderQuickStopHint(e.target.value);
+    const resolved = resolveStopInput(e.target.value);
+    $('stop-name').value = resolved ? resolved.stop_name : '';
+    $('stop-id').value = resolved?.stop_id || '';
   });
 
   $('quick-gps-btn').onclick = () => requestLocation({ fillQuickInput: true });
@@ -913,12 +916,15 @@ function init() {
       return;
     }
 
+    const stopId = $('stop-id').value || resolved.stop_id;
+    const stopName = $('stop-name').value.trim() || resolved.stop_name;
+
     await submitReport({
       report_mode: 'now',
       occurred_at: new Date().toISOString(),
       route: '',
-      stop_id: resolved.stop_id,
-      stop_name: resolved.stop_name,
+      stop_id: stopId,
+      stop_name: stopName,
       direction: '',
       behaviour: 'disappeared',
       note: '',
@@ -929,13 +935,6 @@ function init() {
   });
 
   $('hero-later-btn').onclick = () => {
-    if ($('quick-stop').value) {
-      const resolved = resolveStopInput($('quick-stop').value);
-      if (resolved) {
-        $('stop-name').value = resolved.stop_name;
-        $('stop-id').value = resolved.stop_id || '';
-      }
-    }
     $('extra-details').open = true;
     setReportMode('now', { scrollToForm: true });
   };
@@ -964,6 +963,8 @@ function init() {
   $('stop-name').addEventListener('input', (e) => {
     const resolved = resolveStopInput(e.target.value);
     $('stop-id').value = resolved?.stop_id || '';
+    $('quick-stop').value = resolved?.stop_id || e.target.value;
+    renderQuickStopHint($('quick-stop').value);
   });
 
   document.querySelectorAll('[data-preset]').forEach((btn) => {
