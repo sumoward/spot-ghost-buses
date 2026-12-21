@@ -217,6 +217,21 @@ let turnstileInitPromise = null;
 let isSubmitting = false;
 let stopSearchTimer = null;
 let dynamicStops = [];
+let routeLightningTimer = null;
+let lastLightningRoute = '';
+let lastLightningAt = 0;
+
+function triggerLightningStrike() {
+  const layer = $('lightning-layer');
+  if (!layer) return;
+  const now = Date.now();
+  if (now - lastLightningAt < 800) return;
+  lastLightningAt = now;
+  layer.classList.remove('striking');
+  // Force reflow so rapid re-triggers replay cleanly
+  void layer.offsetWidth;
+  layer.classList.add('striking');
+}
 
 // --- Toast & 10-second Undo ---
 function showToast(message, { isError = false, undoLocalId = null } = {}) {
@@ -1082,6 +1097,16 @@ function init() {
     $('route').value = val;
     if (prevRoute !== nextRoute) $('direction').value = '';
     renderDirectionChips(val);
+
+    if (routeLightningTimer) clearTimeout(routeLightningTimer);
+    if (nextRoute && /^[A-Z0-9]{1,8}$/.test(nextRoute) && nextRoute !== lastLightningRoute) {
+      routeLightningTimer = setTimeout(() => {
+        lastLightningRoute = nextRoute;
+        triggerLightningStrike();
+      }, 420);
+    } else if (!nextRoute) {
+      lastLightningRoute = '';
+    }
   });
 
   $('quick-stop').addEventListener('input', (e) => {
@@ -1108,6 +1133,8 @@ function init() {
 
     const stopId = resolved ? ($('stop-id').value || resolved.stop_id) : null;
     const stopName = resolved ? ($('stop-name').value.trim() || resolved.stop_name) : '';
+
+    triggerLightningStrike();
 
     await submitReport({
       report_mode: 'now',

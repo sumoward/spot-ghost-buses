@@ -776,6 +776,74 @@ a:focus-visible {
   transform: scale(0.97);
 }
 
+/* Stormy lightning strike overlay */
+.lightning-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.hero-top,
+.hero-actions {
+  position: relative;
+  z-index: 2;
+}
+
+.lightning-flash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 30% 18%, rgba(230, 245, 255, 0.72), rgba(165, 210, 255, 0.28) 50%, rgba(15, 25, 36, 0) 85%);
+  opacity: 0;
+}
+
+.lightning-bolt {
+  position: absolute;
+  top: 0;
+  left: 6%;
+  width: min(56vw, 240px);
+  height: 70%;
+  color: #eef8ff;
+  fill: #eef8ff;
+  filter: drop-shadow(0 0 10px rgba(175, 225, 255, 0.95)) drop-shadow(0 0 24px rgba(110, 185, 255, 0.75));
+  opacity: 0;
+}
+
+.lightning-layer.striking .lightning-flash {
+  animation: storm-flash 0.68s ease-out forwards;
+}
+
+.lightning-layer.striking .lightning-bolt {
+  animation: storm-bolt 0.68s ease-out forwards;
+}
+
+@keyframes storm-flash {
+  0% { opacity: 0; }
+  8% { opacity: 0.95; }
+  22% { opacity: 0.15; }
+  34% { opacity: 0.78; }
+  55% { opacity: 0.12; }
+  100% { opacity: 0; }
+}
+
+@keyframes storm-bolt {
+  0% { opacity: 0; transform: scaleY(0.92); transform-origin: top center; }
+  7% { opacity: 1; transform: scaleY(1); }
+  20% { opacity: 0.2; }
+  32% { opacity: 0.95; }
+  52% { opacity: 0.08; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lightning-layer.striking .lightning-flash,
+  .lightning-layer.striking .lightning-bolt {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 @media (max-width: 480px) {
   .tabs {
     grid-template-columns: repeat(2, 1fr);
