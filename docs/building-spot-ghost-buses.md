@@ -57,3 +57,12 @@ If you commute by bus in Dublin, try it next time a bus disappears off the board
 - **Live app:** [spotghostbuses.com](https://spotghostbuses.com)
 - **App source code (MIT):** [github.com/sumoward/spot-ghost-buses](https://github.com/sumoward/spot-ghost-buses)
 - **FOI evidence archive (CC BY 4.0):** [github.com/sumoward/dublin-ghost-buses](https://github.com/sumoward/dublin-ghost-buses)
+
+---
+
+## Technical Documentation & Open Specs
+
+- [API Contract & Open Data Endpoints](API-CONTRACT.md)
+- [NTA/TFI GTFS Stop & Route Import Guide](GTFS-IMPORT.md)
+- [Privacy & GDPR Policy](PRIVACY.md)
+- [Original Build Specification](BUILD-SPEC.md)
