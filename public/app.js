@@ -220,6 +220,7 @@ let dynamicStops = [];
 let routeLightningTimer = null;
 let lastLightningRoute = '';
 let lastLightningAt = 0;
+let graphRequestSeq = 0;
 
 function triggerLightningStrike() {
   const layer = $('lightning-layer');
@@ -300,6 +301,9 @@ async function handleUndo() {
     }
   }
 
+  graphRequestSeq += 1;
+  const graphCard = $('submit-graph-card');
+  if (graphCard) graphCard.hidden = true;
   myReports = myReports.filter((r) => r.local_id !== target.local_id);
   saveJson(STORAGE_KEYS.reports, myReports);
   renderMyReports();
@@ -597,10 +601,12 @@ function renderHourChart(container, byHour = []) {
 async function showPostSubmitGraph(submittedRecord) {
   const card = $('submit-graph-card');
   if (!card) return;
+  const seq = ++graphRequestSeq;
   try {
     const res = await fetch('/api/stats');
-    if (!res.ok) return;
+    if (!res.ok || seq !== graphRequestSeq) return;
     const stats = await res.json();
+    if (seq !== graphRequestSeq) return;
     renderHourChart($('submit-hour-chart'), stats.by_hour_dublin || []);
     const total = Number(stats.total_approved_reports || 0);
     const routeHit = submittedRecord?.route
