@@ -173,9 +173,9 @@ export function needsManualModeration(report) {
   return { flagged: false, reason: '' };
 }
 
-export function buildDedupeKey({ route, stop_name, behaviour, device_token_hash, ip_hash }) {
+export function buildDedupeKey({ route, stop_name, direction = '', behaviour, device_token_hash, ip_hash }) {
   const actor = device_token_hash || ip_hash || 'anon';
-  return `${route}|${stop_name.toLowerCase()}|${behaviour}|${actor}`;
+  return `${route}|${String(stop_name || '').toLowerCase()}|${String(direction || '').toLowerCase()}|${behaviour}|${actor}`;
 }
 
 /**

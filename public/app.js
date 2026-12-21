@@ -829,6 +829,11 @@ async function refreshPublicTally() {
 
 // --- Menu drawer ---
 function openMenu(tabName = 'report') {
+  const turnstile = $('turnstile-container');
+  const submitBtn = $('submit-btn');
+  if (turnstile && submitBtn && submitBtn.parentNode) {
+    submitBtn.parentNode.insertBefore(turnstile, submitBtn);
+  }
   $('home-screen').hidden = true;
   $('menu-sheet').hidden = false;
   $('menu-toggle-btn').setAttribute('aria-expanded', 'true');
@@ -837,6 +842,11 @@ function openMenu(tabName = 'report') {
 }
 
 function closeMenu() {
+  const turnstile = $('turnstile-container');
+  const quickSubmitBtn = $('quick-submit-btn');
+  if (turnstile && quickSubmitBtn && quickSubmitBtn.parentNode) {
+    quickSubmitBtn.parentNode.insertBefore(turnstile, quickSubmitBtn);
+  }
   $('menu-sheet').hidden = true;
   $('home-screen').hidden = false;
   $('menu-toggle-btn').setAttribute('aria-expanded', 'false');
@@ -924,6 +934,7 @@ function init() {
   $('quick-route').addEventListener('input', (e) => {
     const val = e.target.value;
     $('route').value = val;
+    $('direction').value = '';
     renderDirectionChips(val);
   });
 
@@ -989,6 +1000,7 @@ function init() {
 
   $('route').addEventListener('input', (e) => {
     $('quick-route').value = e.target.value;
+    $('direction').value = '';
     renderDirectionChips(e.target.value);
   });
   $('stop-name').addEventListener('input', (e) => {
