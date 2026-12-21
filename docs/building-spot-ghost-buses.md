@@ -26,10 +26,10 @@ Most reporting forms fail because nobody standing at a wet bus stop with kids wa
 The home screen is intentionally minimal:
 1. **Bus route** (e.g. `14`, `39A`, `C1`) — entering a route even triggers a brief stormy lightning flash across the sky.
 2. **Stop number (optional)** — backed by all **5,952 Greater Dublin NTA/TFI GTFS stops** (and 778 routes) imported directly into Cloudflare D1.
-3. **Optional GPS toggle** — tap the pin icon to turn coarse location (~100 m rounding) on or off without ever overwriting your route or stop.
+3. **Optional GPS toggle** — tap the pin icon to suggest nearby stops on the device without sending GPS coordinates or overwriting your route or stop.
 4. **One big amber button: `Ghost bus spotted`** — timestamp recorded automatically, with a compact 10-second **Undo** bar at the bottom that cancels both the local and server record if you tapped by mistake.
 
-Everything else — **Earlier / Details**, **Public Tally** (with 24-hour Dublin hourly breakdown and CSV/JSON exports), **My Reports** (offline queue), and **Evidence & Privacy** — stays neatly tucked inside the **Menu** drawer.
+Everything else — **Earlier / Details**, **Public Tally** (with a 30-day breakdown by hour of day in Dublin time and paginated CSV/JSON exports), **My Reports** (offline queue), and **Evidence & Privacy** — stays neatly tucked inside the **Menu** drawer.
 
 ![Spot Ghost Buses desktop view](images/desktop-home.png)
 
@@ -42,7 +42,7 @@ The whole app runs from **one codebase** serving web, iPhone, and Android (as an
 - **Cloudflare Workers + Static Assets:** Serves the PWA frontend and REST API from the same Worker (~1 ms startup time, 100,000 requests/day free).
 - **Cloudflare D1 (SQLite, Western Europe):** Stores community reports, moderation logs, and the full 5,952-stop Greater Dublin TFI GTFS catalog (1.22 MB used out of 5 GB free).
 - **Offline-first:** Reports save locally on your phone if mobile signal drops at the stop and sync automatically when you reconnect, using idempotent client UUIDs so retries never create duplicates.
-- **Privacy first:** No user accounts, no emails, no tracking cookies. Optional GPS coordinates are rounded to ~100 metres before storage; IP addresses are never stored in plain text (only a salted SHA-256 hash for rate-limiting and duplicate flagging); and a daily cron job purges unapproved/pending rows after 90 days.
+- **Privacy first:** No user accounts, no emails, no tracking cookies. GPS coordinates stay on the device; IP addresses are never stored in plain text (only a salted SHA-256 hash for rate-limiting and duplicate flagging); and a daily cron job purges unapproved/pending rows after 90 days.
 - **Honest labelling:** Public tallies and exports are always explicitly labelled as **community-submitted ghost-bus reports**, never official NTA cancellation statistics.
 - **AI & open-data friendly:** Includes `/api/export.csv`, `/api/export.json`, `/api/stats`, `/api/agent` (one-line `GHOST` format), and `/llms.txt`.
 

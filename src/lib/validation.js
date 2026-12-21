@@ -50,7 +50,7 @@ export function normalizeBehaviour(raw) {
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, '_');
-  return BEHAVIOUR_ALIASES[key] || null;
+  return Object.hasOwn(BEHAVIOUR_ALIASES, key) ? BEHAVIOUR_ALIASES[key] : null;
 }
 
 export function roundCoarseCoord(value) {
@@ -230,7 +230,7 @@ export function csvEscape(value) {
   return str;
 }
 
-export function reportsToCsv(rows) {
+export function reportsToCsv(rows, { includeLocation = true } = {}) {
   const headers = [
     'id',
     'occurred_at',
@@ -242,8 +242,7 @@ export function reportsToCsv(rows) {
     'direction',
     'behaviour',
     'note',
-    'lat_coarse',
-    'lon_coarse',
+    ...(includeLocation ? ['lat_coarse', 'lon_coarse'] : []),
     'source'
   ];
   const lines = [headers.join(',')];

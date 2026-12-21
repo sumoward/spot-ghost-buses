@@ -5,6 +5,7 @@ compatibility_date = "2026-01-01"
 [assets]
 directory = "./public"
 binding = "ASSETS"
+run_worker_first = ["/admin", "/admin.html", "/api/admin/*"]
 
 # Replace database_id with your Cloudflare D1 database ID after running:
 #   npx wrangler d1 create spot-ghost-buses-db
@@ -27,12 +28,18 @@ RATE_LIMIT_PER_HOUR = "20"
 AGENT_RATE_LIMIT_PER_HOUR = "5"
 # Public Turnstile site key (leave empty for local dev / Turnstile disabled)
 TURNSTILE_SITE_KEY = ""
+TURNSTILE_ACTION = "report"
+# Enable these flags on the production deployment after setting its secrets and Access policy.
+REQUIRE_IP_HASH_SALT = "false"
+REQUIRE_TURNSTILE_CONFIG = "false"
+REQUIRE_ACCESS_IDENTITY = "false"
 # Retention days for pending/rejected rows (used by scheduled purge)
 PENDING_RETENTION_DAYS = "90"
 
 # Configure secrets via `wrangler secret put` (never commit secrets):
 #   TURNSTILE_SECRET_KEY
 #   IP_HASH_SALT
+#   DEVICE_HASH_SALT (retain the old IP_HASH_SALT value here before the first IP salt rotation)
 #   ADMIN_TOKEN
 #   AGENT_API_KEY (optional: trusted AI agent bypass for Turnstile)
 

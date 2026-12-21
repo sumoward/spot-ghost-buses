@@ -9,5 +9,5 @@ One-tap mobile-first PWA and Cloudflare Workers + D1 backend for reporting Dubli
 
 ## Architecture & Docs
 - **Runtime:** Single Cloudflare Worker serving static PWA assets + REST API + D1 (SQLite, WEUR) with all 5,952 Greater Dublin NTA/TFI GTFS stops and 778 routes.
-- **Privacy & Moderation:** No accounts, no tracking cookies, optional ~100 m coarse GPS toggle, salted IP hashes, 90-day retention purge cron, and `/admin.html` moderation console behind Cloudflare Access.
+- **Privacy & Moderation:** No accounts, no tracking cookies, optional on-device GPS stop suggestions, salted IP hashes, 90-day retention purge cron, and the `/admin` moderation console behind Cloudflare Access.
 - **Docs:** [README](../README.md) · [API Contract](../docs/API-CONTRACT.md) · [GTFS Import Guide](../docs/GTFS-IMPORT.md) · [Privacy & GDPR](../docs/PRIVACY.md) · [Build Spec](../docs/BUILD-SPEC.md)

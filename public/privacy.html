@@ -141,12 +141,12 @@
           <li class="no"><strong>Accounts.</strong> There is no sign-up, no login, no username, no password.</li>
           <li class="no"><strong>Emails or names.</strong> We never ask for them and we don't want them.</li>
           <li class="no"><strong>Tracking cookies.</strong> No ad trackers, no analytics cookies, no cross-site tracking. The app does keep a small amount of data <em>on your own device</em> (your saved "usual journey", your offline outbox, and a random device token) purely so the app works — that data never leaves your device except as part of the report itself.</li>
-          <li class="no"><strong>Precise location.</strong> We never store your exact GPS position.</li>
+          <li class="no"><strong>GPS coordinates.</strong> GPS suggestions run on your device. New reports do not send or store your coordinates.</li>
         </ul>
         <h3>We do collect (per report):</h3>
         <ul>
           <li class="yes"><strong>The report itself:</strong> route, stop, direction, what happened (e.g. "disappeared"), an optional short note, and the time it happened.</li>
-          <li class="yes"><strong>Coarse location — optional.</strong> If you tap "Use my location", your coordinates are rounded to roughly <strong>100 metres</strong> before anything is stored, and only used to suggest the nearest bus stop. You can always report without sharing GPS at all — the app works fine without it.</li>
+          <li class="yes"><strong>Selected stop — optional.</strong> If you tap GPS, the app uses your location locally to suggest nearby stops. A stop you choose can be published with your report. You can also enter a stop manually or leave it blank.</li>
           <li class="yes"><strong>A scrambled IP address.</strong> Your IP address is never stored in plain text. See below.</li>
           <li class="yes"><strong>A scrambled device token.</strong> A random token from your device is hashed the same way, so we can tell "undo this report" requests come from the device that submitted it.</li>
         </ul>
@@ -202,7 +202,8 @@
         <p>
           Approved reports can be downloaded by anyone as <strong>CSV or JSON</strong> (open data, licensed
           <strong>CC BY 4.0</strong>). The exports contain: report ID, times, route, stop, direction,
-          behaviour, the optional note, coarse location (if the reporter shared it), and source.
+          behaviour, the optional note, and source. Exports do not contain reporter GPS coordinates,
+          including for older reports.
         </p>
         <ul>
           <li class="no">Exports contain <strong>no</strong> IP hashes, device tokens, emails, names, or accounts — those fields simply do not exist in the export.</li>
@@ -236,7 +237,7 @@
           <li><strong>Complaint:</strong> if you are unhappy with how we handle data, you can complain to the Irish <strong>Data Protection Commission</strong> (dpc.ie).</li>
         </ul>
         <p class="muted">
-          Legal bases, in plain terms: coarse location is processed only with your consent (you choose to tap
+          Legal bases, in plain terms: the app accesses GPS on your device only with your consent (you choose to tap
           "Use my location"); the report content and salted hashes are processed for our legitimate interest
           in publishing community evidence and preventing abuse.
         </p>

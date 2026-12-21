@@ -15,8 +15,8 @@ Build the public, fully-fledged Spot Ghost Buses app: the cheapest credible way 
 
 ### Core flow (simplicity paramount)
 1. First visit: user saves "my usual journey" — route, stop, direction. Stored on device (localStorage/IndexedDB), no account.
-2. Home screen: one huge **"Ghost bus!"** button over the green stencil artwork (below). One press logs a report with current time, saved route/stop/direction, and GPS if permission granted; works offline (queued, syncs later). Immediate confirmation + **Undo** (10s).
-3. Detailed report form for non-usual journeys: route, stop (autocomplete), direction, behaviour (vanished from app / shown but never came / never came / drove past full), date-time (default now), optional note, optional screenshot upload (phase 2), GPS capture.
+2. Home screen: one huge **"Ghost bus!"** button over the green stencil artwork (below). One press logs a report with current time, saved route/stop/direction, without sending GPS coordinates; works offline (queued, syncs later). Immediate confirmation + **Undo** (10s).
+3. Detailed report form for non-usual journeys: route, stop (autocomplete), direction, behaviour (vanished from app / shown but never came / never came / drove past full), date-time (default now), optional note, optional screenshot upload (phase 2), on-device GPS stop suggestions.
 4. My reports list on device with delete; CSV export of own reports.
 5. Public dashboard: tally by route, behaviour, hour of day, day; recent verified sightings; map (phase 2); open CSV/JSON download of moderated data.
 6. Agent-friendly: one-line text format `GHOST route=14 stop="…" behaviour=disappeared time=…`, paste-and-submit box, `llms.txt` with instructions, documented API (below) so other AIs can submit/query on a user's behalf.
@@ -33,7 +33,7 @@ Build the public, fully-fledged Spot Ghost Buses app: the cheapest credible way 
 - Repo: new GitHub repo under sumoward (Brian approves creation; note GitHub App create_repository returned 403 previously — may need Brian/browser). Brian's GitHub standard: README, wiki, screenshots, Pages site linking repo+wiki, community standards files.
 
 ### API (Workers)
-- `POST /api/reports` — create report (Turnstile token required; rate-limited; dedupe window: same route/stop/behaviour within N minutes from same hashed IP/device token flagged as possible duplicate, not silently dropped).
+- `POST /api/reports` — create report (Turnstile token required when configured; rate-limited; dedupe window: same route/stop/behaviour within N minutes from same hashed IP/device token flagged as possible duplicate, not silently dropped).
 - `GET /api/reports?route=&from=&to=` — moderated public reports, paginated.
 - `GET /api/stats` — tallies by route/behaviour/hour/day.
 - `GET /api/export.csv` / `.json` — open data of moderated reports.
@@ -42,7 +42,7 @@ Build the public, fully-fledged Spot Ghost Buses app: the cheapest credible way 
 - Moderation: reports land `pending`; auto-approve rules (valid route/stop, no profanity/links in note, not duplicate-burst) vs manual queue; admin view behind Cloudflare Access (Brian only). States: pending / approved / rejected / duplicate. Public dashboard shows approved only; counts must say "reports", never claim official cancellations.
 
 ### Data model (D1)
-`reports(id, created_at, occurred_at, route, stop_id, stop_name, direction, behaviour, note, lat_coarse, lon_coarse, source[pwa|agent|paste], status, dedupe_key, ip_hash, device_token_hash)`; `stops`/`routes` from GTFS; `moderation_log`. No names/emails/accounts. Coarse location only (~100m rounding), only with consent.
+`reports(id, created_at, occurred_at, route, stop_id, stop_name, direction, behaviour, note, lat_coarse, lon_coarse, source[pwa|agent|paste], status, dedupe_key, ip_hash, device_token_hash)`; `stops`/`routes` from GTFS; `moderation_log`. No names/emails/accounts. GPS suggestions run on-device; legacy coordinate columns are not written by new reports or published.
 
 ### GTFS
 Import NTA/TFI GTFS stops/routes for stop autocomplete + nearest-stop by GPS; scheduled refresh job (Worker cron) or manual import script; record feed version/date in repo. Validate route/stop against feed but allow free-text fallback (new routes).

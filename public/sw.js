@@ -1,19 +1,25 @@
-const CACHE_NAME = 'spot-ghost-buses-v21';
+const CACHE_NAME = 'spot-ghost-buses-v22';
 const APP_SHELL = [
   '/',
-  '/index.html',
   '/styles.css',
   '/app.js',
+  '/outbox.js',
   '/manifest.webmanifest',
-  '/assets/stencil-storm.jpg',
   '/assets/icon-192.png',
   '/assets/icon-512.png',
+  '/assets/icon-maskable-512.png',
   '/assets/apple-touch-icon.png'
 ];
+const CACHE_FIRST_ASSETS = new Set([
+  ...APP_SHELL.filter(path => path.startsWith('/assets/')),
+  '/assets/stencil-storm.webp'
+]);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME)
+      .then(cache => cache.addAll(APP_SHELL.map(path => new Request(path, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -21,7 +27,8 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(key => key.startsWith('spot-ghost-buses-v') && key !== CACHE_NAME)
+        .map(key => caches.delete(key))))
       .then(() => self.clients.claim())
   );
 });
@@ -31,51 +38,25 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/') || url.pathname === '/admin.html') {
-    event.respondWith(
-      fetch(request).catch(
-        () =>
-          new Response(JSON.stringify({ ok: false, offline: true, error: 'You are offline.' }), {
-            status: 503,
-            headers: { 'Content-Type': 'application/json' }
-          })
-      )
-    );
-    return;
-  }
-
-  // Cache-first for heavy static image/icon assets
-  if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(
-      caches.match(request, { ignoreSearch: true }).then(
-        (cached) =>
-          cached ||
-          fetch(request).then((res) => {
-            if (res && res.status === 200 && url.origin === self.location.origin) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return res;
-          })
-      )
-    );
-    return;
-  }
-
-  // Network-first for HTML/CSS/JS so deploys take effect immediately while staying offline-capable
-  event.respondWith(
-    fetch(request)
-      .then((res) => {
-        if (res && res.status === 200 && url.origin === self.location.origin) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return res;
-      })
-      .catch(() =>
-        caches
-          .match(request, { ignoreSearch: true })
-          .then((cached) => cached || (request.mode === 'navigate' ? caches.match('/index.html') : undefined))
-      )
-  );
+  if (url.origin !== self.location.origin) return;
+  const appNavigation = request.mode === 'navigate' && ['/', '/index.html'].includes(url.pathname);
+  const cacheFirst = CACHE_FIRST_ASSETS.has(url.pathname);
+  const cacheable = !url.search && (APP_SHELL.includes(url.pathname) || cacheFirst);
+  if (!appNavigation && !cacheable) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    if (cacheable && cacheFirst) {
+      const cached = await cache.match(request);
+      if (cached) return cached;
+    }
+    try {
+      const res = await fetch(request);
+      if (res.ok && cacheable) {
+        await cache.put(request, res.clone()).catch(() => {});
+      }
+      return res;
+    } catch {
+      return (await cache.match(appNavigation ? '/' : request)) || Response.error();
+    }
+  })());
 });

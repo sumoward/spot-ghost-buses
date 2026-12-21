@@ -11,11 +11,13 @@
     "db:migrate:remote": "wrangler d1 migrations apply spot-ghost-buses-db --remote",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "node --check src/worker.js && node --check src/lib/validation.js && node --check src/lib/dublin-data.js && node --check public/app.js && node --check public/sw.js",
+    "check": "node --check src/worker.js && node --check src/lib/validation.js && node --check src/lib/dublin-data.js && node --check public/app.js && node --check public/outbox.js && node --check public/sw.js && node --check public/admin.js && node --check public/dashboard.js",
     "gtfs:import": "node scripts/import-gtfs.mjs"
   },
   "devDependencies": {
-    "vitest": "^3.1.1",
+    "@types/node": "^24.0.0",
+    "fake-indexeddb": "^6.2.9",
+    "vitest": "^5.1.2",
     "wrangler": "^4.14.0"
   }
 }
