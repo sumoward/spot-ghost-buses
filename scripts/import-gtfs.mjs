@@ -5,6 +5,11 @@
  *
  * Usage:
  *   node scripts/import-gtfs.mjs /path/to/gtfs-dir [feed-version] > migrations/0003_gtfs_seed.sql
+ *   npm run --silent gtfs:import -- /path/to/gtfs-dir > migrations/0003_gtfs_seed.sql
+ *
+ * `--silent` is required with the npm alias: without it npm prints its
+ * banner to stdout and corrupts the redirected SQL. The flag is also
+ * accepted (and ignored) by this script if forwarded after `--`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,8 +64,17 @@ async function readCsvStream(filePath, onRow) {
   }
 }
 
-const gtfsDir = process.argv[2];
-const feedVersion = process.argv[3] || `gtfs-${new Date().toISOString().slice(0, 10)}`;
+const positionalArgs = [];
+for (const arg of process.argv.slice(2)) {
+  if (arg === '--silent') continue; // stdout must stay pure SQL; see header
+  if (arg.startsWith('--')) {
+    console.error(`Unknown option: ${arg}`);
+    process.exit(1);
+  }
+  positionalArgs.push(arg);
+}
+const gtfsDir = positionalArgs[0];
+const feedVersion = positionalArgs[1] || `gtfs-${new Date().toISOString().slice(0, 10)}`;
 
 if (!gtfsDir) {
   console.error('Usage: node scripts/import-gtfs.mjs /path/to/gtfs-dir [feed-version]');

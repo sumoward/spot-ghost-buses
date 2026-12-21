@@ -18,8 +18,10 @@ The script generates a D1 SQL seed file; it does **not** touch the database itse
 # From the unzipped GTFS folder; second arg is optional (default: gtfs-YYYY-MM-DD)
 node scripts/import-gtfs.mjs /path/to/gtfs-folder > migrations/0002_gtfs_seed.sql
 
-# Equivalent npm alias (note the `--` so npm forwards the argument):
-npm run gtfs:import -- /path/to/gtfs-folder > migrations/0002_gtfs_seed.sql
+# Equivalent npm alias. `--silent` is REQUIRED: without it npm prints its
+# banner to stdout and corrupts the redirected SQL file. The `--` forwards
+# the argument to the script (which also tolerates a forwarded `--silent`):
+npm run --silent gtfs:import -- /path/to/gtfs-folder > migrations/0002_gtfs_seed.sql
 ```
 
 What the script does:

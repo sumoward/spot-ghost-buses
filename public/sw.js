@@ -1,4 +1,5 @@
-const CACHE_NAME = 'spot-ghost-buses-v21';
+const CACHE_PREFIX = 'spot-ghost-buses-';
+const CACHE_NAME = 'spot-ghost-buses-v22';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -21,7 +22,11 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map((k) => caches.delete(k))
+        )
+      )
       .then(() => self.clients.claim())
   );
 });
@@ -31,6 +36,9 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  // Never intercept cross-origin requests (Turnstile, tiles, etc.):
+  // they must not be cached, rewritten, or answered with our offline JSON.
+  if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname === '/admin.html') {
     event.respondWith(
       fetch(request).catch(
