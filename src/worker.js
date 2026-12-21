@@ -211,7 +211,7 @@ async function handleCreateReport(request, env, rawPayload) {
   const dedupeFrom = new Date(occurredMs - dedupeMins * 60 * 1000).toISOString();
   const dedupeTo = new Date(occurredMs + dedupeMins * 60 * 1000).toISOString();
   const existingDup = await env.DB.prepare(
-    "SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status != 'withdrawn' LIMIT 1"
+    "SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status IN ('approved', 'pending') LIMIT 1"
   )
     .bind(dedupe_key, dedupeFrom, dedupeTo)
     .first();

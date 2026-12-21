@@ -33,10 +33,14 @@ function createMockDb() {
           const cnt = reports.filter((r) => r.ip_hash === ipHash && r.created_at >= since).length;
           return { results: [{ cnt }] };
         }
-        if (q.startsWith("SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status != 'withdrawn'")) {
+        if (q.startsWith("SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status IN ('approved', 'pending')")) {
           const [key, fromIso, toIso] = this._binds;
           const hit = reports.find(
-            (r) => r.dedupe_key === key && r.occurred_at >= fromIso && r.occurred_at <= toIso && r.status !== 'withdrawn'
+            (r) =>
+              r.dedupe_key === key &&
+              r.occurred_at >= fromIso &&
+              r.occurred_at <= toIso &&
+              (r.status === 'approved' || r.status === 'pending')
           );
           return { results: hit ? [{ id: hit.id }] : [] };
         }
