@@ -167,14 +167,17 @@ async function handleCreateReport(request, env, rawPayload) {
     : null;
 
   let resolvedId = clientId || crypto.randomUUID();
-  if (clientId) {
+  if (clientId && deviceToken) {
     const existingById = await env.DB.prepare(
-      'SELECT id, created_at, status, device_token_hash FROM reports WHERE id = ?'
+      `SELECT id, created_at, occurred_at, report_mode, route, stop_id, stop_name,
+        direction, behaviour, note, lat_coarse, lon_coarse, source, status, device_token_hash
+       FROM reports WHERE id = ?`
     )
       .bind(clientId)
       .first();
     if (existingById) {
       if (existingById.device_token_hash === device_token_hash) {
+        const { device_token_hash: _ignored, ...storedReport } = existingById;
         return json(
           {
             ok: true,
@@ -183,36 +186,34 @@ async function handleCreateReport(request, env, rawPayload) {
             duplicate: existingById.status === 'duplicate',
             idempotent: true,
             created_at: existingById.created_at,
-            report: {
-              id: existingById.id,
-              created_at: existingById.created_at,
-              ...report,
-              status: existingById.status
-            }
+            report: storedReport
           },
           200
         );
       }
       resolvedId = crypto.randomUUID();
     }
+  } else if (clientId) {
+    resolvedId = crypto.randomUUID();
   }
 
   const dedupe_key = buildDedupeKey({
     route: report.route,
     stop_name: report.stop_name,
     behaviour: report.behaviour,
-    occurred_at: report.occurred_at,
     device_token_hash,
     ip_hash
   });
 
-  // Dedupe window check (flag as duplicate instead of silently dropping)
+  // Rolling dedupe window on occurred_at (catches boundary-straddling live duplicates while allowing distinct earlier incidents)
   const dedupeMins = Math.max(1, Number(env?.DEDUPE_WINDOW_MINUTES || 15));
-  const dedupeSince = new Date(now.getTime() - dedupeMins * 60 * 1000).toISOString();
+  const occurredMs = new Date(report.occurred_at).getTime();
+  const dedupeFrom = new Date(occurredMs - dedupeMins * 60 * 1000).toISOString();
+  const dedupeTo = new Date(occurredMs + dedupeMins * 60 * 1000).toISOString();
   const existingDup = await env.DB.prepare(
-    "SELECT id FROM reports WHERE dedupe_key = ? AND created_at >= ? AND status != 'withdrawn' LIMIT 1"
+    "SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status != 'withdrawn' LIMIT 1"
   )
-    .bind(dedupe_key, dedupeSince)
+    .bind(dedupe_key, dedupeFrom, dedupeTo)
     .first();
 
   const modCheck = needsManualModeration(report);
@@ -692,11 +693,7 @@ export default {
     if (!env?.DB) return;
     const days = Math.max(7, Number(env?.PENDING_RETENTION_DAYS || 90));
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-    await env.DB.prepare(
-      "DELETE FROM moderation_log WHERE report_id IN (SELECT id FROM reports WHERE status IN ('pending', 'rejected', 'duplicate', 'withdrawn') AND created_at < ?)"
-    )
-      .bind(cutoff)
-      .run();
+    // ON DELETE CASCADE on moderation_log(report_id) removes child rows atomically with the parent report
     await env.DB.prepare(
       "DELETE FROM reports WHERE status IN ('pending', 'rejected', 'duplicate', 'withdrawn') AND created_at < ?"
     )

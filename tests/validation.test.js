@@ -111,6 +111,7 @@ describe('validation & helpers', () => {
     ]);
     expect(csv).toContain('"Ballinteer, ""Broadford"""');
     expect(csv).toContain('"\'=HYPERLINK(""http://evil.example"",""click"")"');
+    expect(csv).toContain(',53.278,-6.256,');
   });
 
   it('finds nearest Dublin stops and searches by name/code/route', () => {
@@ -120,14 +121,13 @@ describe('validation & helpers', () => {
     expect(searchStops('Dundrum')[0].stop_name).toContain('Dundrum');
   });
 
-  it('rounds coarse coords and builds dedupe keys with incident time buckets', () => {
+  it('rounds coarse coords and builds dedupe keys deterministically', () => {
     expect(roundCoarseCoord(53.349812)).toBe(53.35);
     expect(roundCoarseCoord(null)).toBeNull();
     const k1 = buildDedupeKey({
       route: '14',
       stop_name: 'Dundrum',
       behaviour: 'disappeared',
-      occurred_at: '2026-12-21T08:15:00Z',
       device_token_hash: 'abc',
       ip_hash: 'def'
     });
@@ -135,20 +135,10 @@ describe('validation & helpers', () => {
       route: '14',
       stop_name: 'dundrum',
       behaviour: 'disappeared',
-      occurred_at: '2026-12-21T08:20:00Z',
       device_token_hash: 'abc',
       ip_hash: 'xyz'
     });
-    const k3 = buildDedupeKey({
-      route: '14',
-      stop_name: 'Dundrum',
-      behaviour: 'disappeared',
-      occurred_at: '2026-12-21T17:30:00Z',
-      device_token_hash: 'abc',
-      ip_hash: 'def'
-    });
     expect(k1).toBe(k2);
-    expect(k1).not.toBe(k3);
     const { day } = getDublinHourAndDay('2026-12-21T08:15:00Z');
     expect(day).toBe('2026-12-21');
   });

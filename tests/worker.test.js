@@ -33,12 +33,14 @@ function createMockDb() {
           const cnt = reports.filter((r) => r.ip_hash === ipHash && r.created_at >= since).length;
           return { results: [{ cnt }] };
         }
-        if (q.startsWith("SELECT id FROM reports WHERE dedupe_key = ? AND created_at >= ? AND status != 'withdrawn'")) {
-          const [key, since] = this._binds;
-          const hit = reports.find((r) => r.dedupe_key === key && r.created_at >= since && r.status !== 'withdrawn');
+        if (q.startsWith("SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status != 'withdrawn'")) {
+          const [key, fromIso, toIso] = this._binds;
+          const hit = reports.find(
+            (r) => r.dedupe_key === key && r.occurred_at >= fromIso && r.occurred_at <= toIso && r.status !== 'withdrawn'
+          );
           return { results: hit ? [{ id: hit.id }] : [] };
         }
-        if (q.startsWith('SELECT id, created_at, status, device_token_hash FROM reports WHERE id = ?')) {
+        if (q.startsWith('SELECT id, created_at, occurred_at, report_mode, route, stop_id, stop_name,')) {
           const [id] = this._binds;
           const hit = reports.find((r) => r.id === id);
           return { results: hit ? [hit] : [] };

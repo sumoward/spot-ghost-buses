@@ -180,7 +180,7 @@ async function handleUndo() {
     }
   }
 
-  myReports.splice(idx, 1);
+  myReports = myReports.filter((r) => r.local_id !== target.local_id);
   saveJson(STORAGE_KEYS.reports, myReports);
   renderMyReports();
   showToast('Report undone.');
@@ -554,7 +554,12 @@ async function syncOutbox({ silent = false } = {}) {
   }
 
   let syncedCount = 0;
+  let waitingForTurnstile = false;
   for (const item of queued) {
+    if (turnstileSiteKey && !turnstileToken) {
+      waitingForTurnstile = true;
+      break;
+    }
     const res = await sendToServer(item);
     if (res.ok) {
       item.synced = true;
@@ -567,7 +572,13 @@ async function syncOutbox({ silent = false } = {}) {
   renderMyReports();
   if (syncedCount > 0) {
     refreshPublicTally();
-    if (!silent) showToast(`Synced ${syncedCount} queued report${syncedCount === 1 ? '' : 's'}.`);
+    if (!silent) {
+      const remaining = myReports.filter((r) => !r.synced).length;
+      const suffix = waitingForTurnstile && remaining > 0 ? ` Complete the bot check to sync ${remaining} remaining.` : '';
+      showToast(`Synced ${syncedCount} queued report${syncedCount === 1 ? '' : 's'}.${suffix}`);
+    }
+  } else if (waitingForTurnstile && !silent) {
+    showToast('Complete the bot check on the Report tab, then tap Sync queued.', { isError: true });
   }
 }
 
@@ -703,7 +714,11 @@ function updateNetStatus() {
   if (navigator.onLine) {
     pill.textContent = 'Online';
     pill.classList.remove('offline');
-    syncOutbox({ silent: true });
+    if (!turnstileSiteKey) {
+      initTurnstile().then(() => syncOutbox({ silent: true }));
+    } else {
+      syncOutbox({ silent: true });
+    }
   } else {
     pill.textContent = 'Offline (saving locally)';
     pill.classList.add('offline');
