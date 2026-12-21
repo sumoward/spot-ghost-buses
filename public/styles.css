@@ -212,7 +212,7 @@ a:focus-visible {
   background: var(--cream);
   border-top: 4px solid var(--border);
   min-height: 52vh;
-  padding: 16px 16px 48px;
+  padding: 16px 16px 120px;
 }
 
 .container {

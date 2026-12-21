@@ -119,6 +119,7 @@ function formatTime(iso) {
 let myReports = loadJson(STORAGE_KEYS.reports, []);
 let usualJourney = loadJson(STORAGE_KEYS.usual, null);
 let undoTimer = null;
+let toastHideTimer = null;
 let lastSubmittedLocalId = null;
 let deferredInstallPrompt = null;
 let turnstileSiteKey = '';
@@ -135,6 +136,10 @@ function showToast(message, { isError = false, undoLocalId = null } = {}) {
     clearTimeout(undoTimer);
     undoTimer = null;
   }
+  if (toastHideTimer) {
+    clearTimeout(toastHideTimer);
+    toastHideTimer = null;
+  }
 
   msg.textContent = message;
   toast.classList.toggle('error', isError);
@@ -146,10 +151,18 @@ function showToast(message, { isError = false, undoLocalId = null } = {}) {
     undoTimer = setTimeout(() => {
       undoBtn.hidden = true;
       lastSubmittedLocalId = null;
+      toastHideTimer = setTimeout(() => {
+        toast.hidden = true;
+        toastHideTimer = null;
+      }, 2000);
     }, 10000);
   } else {
     undoBtn.hidden = true;
     lastSubmittedLocalId = null;
+    toastHideTimer = setTimeout(() => {
+      toast.hidden = true;
+      toastHideTimer = null;
+    }, 6000);
   }
 }
 
