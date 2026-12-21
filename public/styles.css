@@ -934,7 +934,7 @@ a:focus-visible {
 .lightning-flash {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 30% 18%, rgba(230, 245, 255, 0.72), rgba(165, 210, 255, 0.28) 50%, rgba(15, 25, 36, 0) 85%);
+  background: radial-gradient(circle at 50% 25%, rgba(235, 248, 255, 0.85), rgba(165, 215, 255, 0.35) 55%, rgba(15, 25, 36, 0) 88%);
   opacity: 0;
 }
 
@@ -942,12 +942,12 @@ a:focus-visible {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 6%;
-  width: min(56vw, 240px);
+  left: 8%;
+  width: min(62vw, 260px);
   height: 100%;
-  color: #eef8ff;
-  fill: #eef8ff;
-  filter: drop-shadow(0 0 10px rgba(175, 225, 255, 0.95)) drop-shadow(0 0 24px rgba(110, 185, 255, 0.75));
+  color: #ffffff;
+  fill: #ffffff;
+  filter: drop-shadow(0 0 12px rgba(210, 240, 255, 1)) drop-shadow(0 0 28px rgba(110, 195, 255, 0.9));
   opacity: 0;
 }
 
@@ -982,6 +982,51 @@ a:focus-visible {
   .lightning-layer.striking .lightning-bolt {
     animation: none;
     opacity: 0;
+  }
+}
+
+/* Desktop / Tablet responsive layout (>= 768px):
+   Center the portrait storm app frame cleanly so the artwork is uncropped and the inputs sit in the top sky */
+@media (min-width: 768px) {
+  body {
+    background:
+      radial-gradient(circle at 50% 35%, rgba(45, 68, 90, 0.42), rgba(11, 18, 26, 0.96) 70%),
+      linear-gradient(135deg, #0b121a 0%, #162330 55%, #1d2e3f 100%);
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  .hero {
+    width: 100%;
+    max-width: 440px;
+    min-height: min(88svh, 820px);
+    border-radius: 26px;
+    border: 1.5px solid var(--border);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+    overflow: hidden;
+    padding: 14px 16px 68px;
+    background:
+      linear-gradient(180deg, rgba(11, 18, 26, 0.24) 0%, rgba(11, 18, 26, 0.04) 55%, rgba(11, 18, 26, 0.3) 100%),
+      url('/assets/stencil-storm.webp') center bottom / cover no-repeat;
+  }
+
+  .bottom-left-bar {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+  }
+
+  .sheet {
+    width: 100%;
+    max-width: 760px;
+    min-height: min(88svh, 820px);
+    border-radius: 22px;
+    border: 1.5px solid var(--border);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
   }
 }
 

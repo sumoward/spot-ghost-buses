@@ -228,11 +228,11 @@ let lastLightningAt = 0;
 let gpsEnabled = false;
 let gpsRequest = 0;
 
-function triggerLightningStrike() {
+function triggerLightningStrike({ force = false } = {}) {
   const layer = $('lightning-layer');
   if (!layer) return;
   const now = Date.now();
-  if (now - lastLightningAt < 800) return;
+  if (!force && now - lastLightningAt < 500) return;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   lastLightningAt = now;
   layer.classList.remove('striking');
@@ -1202,7 +1202,7 @@ function init() {
       routeLightningTimer = setTimeout(() => {
         lastLightningRoute = nextRoute;
         triggerLightningStrike();
-      }, 420);
+      }, 280);
     } else if (!nextRoute) {
       lastLightningRoute = '';
     }
@@ -1231,7 +1231,7 @@ function init() {
     const stopId = resolved ? ($('stop-id').value || resolved.stop_id) : null;
     const stopName = resolved ? ($('stop-name').value.trim() || resolved.stop_name) : '';
 
-    triggerLightningStrike();
+    triggerLightningStrike({ force: true });
 
     await submitReport({
       report_mode: 'now',

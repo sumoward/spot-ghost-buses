@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spot-ghost-buses-v20';
+const CACHE_NAME = 'spot-ghost-buses-v22';
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -10,6 +10,10 @@ const APP_SHELL = [
   '/assets/icon-maskable-512.png',
   '/assets/apple-touch-icon.png'
 ];
+const CACHE_FIRST_ASSETS = new Set([
+  ...APP_SHELL.filter(path => path.startsWith('/assets/')),
+  '/assets/stencil-storm.webp'
+]);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -36,12 +40,18 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   const appNavigation = request.mode === 'navigate' && ['/', '/index.html'].includes(url.pathname);
-  if (!appNavigation && (url.search || !APP_SHELL.includes(url.pathname))) return;
+  const cacheFirst = CACHE_FIRST_ASSETS.has(url.pathname);
+  const cacheable = !url.search && (APP_SHELL.includes(url.pathname) || cacheFirst);
+  if (!appNavigation && !cacheable) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
+    if (cacheable && cacheFirst) {
+      const cached = await cache.match(request);
+      if (cached) return cached;
+    }
     try {
       const res = await fetch(request);
-      if (res.ok && !url.search && APP_SHELL.includes(url.pathname)) {
+      if (res.ok && cacheable) {
         await cache.put(request, res.clone()).catch(() => {});
       }
       return res;
