@@ -388,7 +388,7 @@ function requestLocation({ fillQuickInput = false } = {}) {
 function selectStop(stop) {
   $('stop-name').value = stop.stop_name;
   $('stop-id').value = stop.stop_id || '';
-  if ($('quick-stop') && !$('quick-stop').value) {
+  if ($('quick-stop')) {
     $('quick-stop').value = stop.stop_id || stop.stop_name;
     renderQuickStopHint($('quick-stop').value);
   }
@@ -897,6 +897,8 @@ function init() {
   }
 
   $('quick-stop').addEventListener('input', (e) => {
+    $('lat-coarse').value = '';
+    $('lon-coarse').value = '';
     renderQuickStopHint(e.target.value);
   });
 
@@ -927,8 +929,15 @@ function init() {
   });
 
   $('hero-later-btn').onclick = () => {
+    if ($('quick-stop').value && !$('stop-name').value) {
+      const resolved = resolveStopInput($('quick-stop').value);
+      if (resolved) {
+        $('stop-name').value = resolved.stop_name;
+        $('stop-id').value = resolved.stop_id || '';
+      }
+    }
     $('extra-details').open = true;
-    setReportMode('later', { scrollToForm: true });
+    setReportMode('now', { scrollToForm: true });
   };
   $('mode-now-btn').onclick = () => setReportMode('now');
   $('mode-later-btn').onclick = () => setReportMode('later');

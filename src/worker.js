@@ -409,11 +409,21 @@ async function handleStats(env) {
     if (row.route) {
       byRoute[row.route] = (byRoute[row.route] || 0) + 1;
     }
-    const stopLabel = row.stop_id && row.stop_name && !row.stop_name.startsWith('Stop ')
-      ? `Stop ${row.stop_id} · ${row.stop_name}`
-      : row.stop_name || (row.stop_id ? `Stop ${row.stop_id}` : '');
-    if (stopLabel) {
-      byStop[stopLabel] = (byStop[stopLabel] || 0) + 1;
+    const stopKey = row.stop_id
+      ? `id:${String(row.stop_id).trim()}`
+      : row.stop_name
+        ? `name:${row.stop_name.trim().toLowerCase()}`
+        : '';
+    if (stopKey) {
+      const stopLabel = row.stop_id && row.stop_name && !row.stop_name.startsWith('Stop ')
+        ? `Stop ${row.stop_id} · ${row.stop_name}`
+        : row.stop_name || `Stop ${row.stop_id}`;
+      if (!byStop[stopKey]) {
+        byStop[stopKey] = { stop: stopLabel, count: 0 };
+      } else if (stopLabel.includes(' · ') && !byStop[stopKey].stop.includes(' · ')) {
+        byStop[stopKey].stop = stopLabel;
+      }
+      byStop[stopKey].count += 1;
     }
     byBehaviour[row.behaviour] = (byBehaviour[row.behaviour] || 0) + 1;
     if (row.report_mode === 'later') byMode.later += 1;
@@ -429,8 +439,7 @@ async function handleStats(env) {
     .sort((a, b) => b.count - a.count)
     .slice(0, 20);
 
-  const topStops = Object.entries(byStop)
-    .map(([stop, count]) => ({ stop, count }))
+  const topStops = Object.values(byStop)
     .sort((a, b) => b.count - a.count)
     .slice(0, 20);
 
