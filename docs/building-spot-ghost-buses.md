@@ -29,7 +29,7 @@ The home screen is intentionally minimal:
 3. **Optional GPS toggle** — tap the pin icon to suggest nearby stops on the device without sending GPS coordinates or overwriting your route or stop.
 4. **One big amber button: `Ghost bus spotted`** — timestamp recorded automatically, with a compact 10-second **Undo** bar at the bottom that cancels both the local and server record if you tapped by mistake.
 
-Everything else — **Earlier / Details**, **Public Tally** (with 24-hour Dublin hourly breakdown and CSV/JSON exports), **My Reports** (offline queue), and **Evidence & Privacy** — stays neatly tucked inside the **Menu** drawer.
+Everything else — **Earlier / Details**, **Public Tally** (with a 30-day breakdown by hour of day in Dublin time and paginated CSV/JSON exports), **My Reports** (offline queue), and **Evidence & Privacy** — stays neatly tucked inside the **Menu** drawer.
 
 ![Spot Ghost Buses desktop view](images/desktop-home.png)
 
@@ -57,3 +57,12 @@ If you commute by bus in Dublin, try it next time a bus disappears off the board
 - **Live app:** [spotghostbuses.com](https://spotghostbuses.com)
 - **App source code (MIT):** [github.com/sumoward/spot-ghost-buses](https://github.com/sumoward/spot-ghost-buses)
 - **FOI evidence archive (CC BY 4.0):** [github.com/sumoward/dublin-ghost-buses](https://github.com/sumoward/dublin-ghost-buses)
+
+---
+
+## Technical Documentation & Open Specs
+
+- [API Contract & Open Data Endpoints](API-CONTRACT.md)
+- [NTA/TFI GTFS Stop & Route Import Guide](GTFS-IMPORT.md)
+- [Privacy & GDPR Policy](PRIVACY.md)
+- [Original Build Specification](BUILD-SPEC.md)
