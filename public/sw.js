@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spot-ghost-buses-v5';
+const CACHE_NAME = 'spot-ghost-buses-v6';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -31,7 +31,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/')) {
+  if (url.pathname.startsWith('/api/') || url.pathname === '/admin.html') {
     event.respondWith(
       fetch(request).catch(
         () =>

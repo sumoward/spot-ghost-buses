@@ -449,4 +449,66 @@ describe('Cloudflare Worker API', () => {
     expect((await morning.json()).status).toBe('approved');
     expect((await evening.json()).status).toBe('approved');
   });
+
+  it('enriches numeric stop_id with catalog stop_name, sets stats cache header, and handles /api/agent when Turnstile is enabled', async () => {
+    const env = makeEnv({
+      TURNSTILE_SECRET_KEY: 'turnstile-secret',
+      AGENT_RATE_LIMIT_PER_HOUR: '1',
+      AGENT_API_KEY: 'trusted-agent-key'
+    });
+
+    // Unverified /api/agent post without Turnstile token is accepted into pending queue under stricter rate limit
+    const agentPending = await worker.fetch(
+      new Request('https://spotghostbuses.com/api/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain', 'CF-Connecting-IP': '198.51.100.77' },
+        body: 'GHOST route=14 stop="2825" behaviour=disappeared'
+      }),
+      env
+    );
+    expect(agentPending.status).toBe(201);
+    const pendingJson = await agentPending.json();
+    expect(pendingJson.status).toBe('pending');
+    expect(pendingJson.report.stop_name).toBe('Ballinteer (Broadford Rd)');
+
+    // Second unverified /api/agent post from same IP hits stricter AGENT_RATE_LIMIT_PER_HOUR=1
+    const agentRateLimited = await worker.fetch(
+      new Request('https://spotghostbuses.com/api/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain', 'CF-Connecting-IP': '198.51.100.77' },
+        body: 'GHOST route=15 stop="1019" behaviour=never_came'
+      }),
+      env
+    );
+    expect(agentRateLimited.status).toBe(429);
+
+    // Trusted AGENT_API_KEY bypasses Turnstile and auto-approves
+    const agentTrusted = await worker.fetch(
+      new Request('https://spotghostbuses.com/api/agent', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain',
+          Authorization: 'Bearer trusted-agent-key',
+          'CF-Connecting-IP': '198.51.100.78'
+        },
+        body: 'GHOST route=14 stop="2829" behaviour=disappeared'
+      }),
+      env
+    );
+    expect(agentTrusted.status).toBe(201);
+    const trustedJson = await agentTrusted.json();
+    expect(trustedJson.status).toBe('approved');
+    expect(trustedJson.report.stop_name).toBe('Dundrum Main St (Town Centre)');
+
+    // Stats response includes short public cache header
+    const statsRes = await worker.fetch(new Request('https://spotghostbuses.com/api/stats'), env);
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.headers.get('Cache-Control')).toContain('max-age=30');
+
+    // Health reports using_default_salt flag
+    const defaultSaltHealth = await (
+      await worker.fetch(new Request('https://spotghostbuses.com/api/health'), makeEnv({ IP_HASH_SALT: '' }))
+    ).json();
+    expect(defaultSaltHealth.using_default_salt).toBe(true);
+  });
 });

@@ -53,15 +53,22 @@ async function verifyTurnstile(token, ip, env) {
     response: token,
     remoteip: ip
   });
-  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    body: form
-  });
-  const data = await res.json();
-  if (!data.success) {
-    return { ok: false, error: 'Bot check failed. Please retry.' };
+  try {
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body: form
+    });
+    if (!res.ok) {
+      return { ok: false, error: 'Bot check service temporarily unavailable. Please try again.' };
+    }
+    const data = await res.json();
+    if (!data?.success) {
+      return { ok: false, error: 'Bot check failed. Please retry.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Bot check service temporarily unavailable. Please try again.' };
   }
-  return { ok: true };
 }
 
 function timingSafeEqualStr(a, b) {
@@ -92,23 +99,93 @@ function isAdminAuthorized(request, env) {
   return { ok: true, actor: cfEmail || 'admin-token' };
 }
 
-async function getStopsCatalog(env) {
+function isAgentKeyAuthorized(request, env) {
+  if (!env?.AGENT_API_KEY) return false;
+  const auth = request.headers.get('Authorization') || '';
+  const prefix = 'Bearer ';
+  if (!auth.startsWith(prefix)) return false;
+  return timingSafeEqualStr(auth.slice(prefix.length), env.AGENT_API_KEY);
+}
+
+function mapStopRow(s) {
+  return {
+    ...s,
+    routes: s.routes_hint ? s.routes_hint.split(',').filter(Boolean) : []
+  };
+}
+
+async function searchStopsInDb(env, query, limit = 10) {
+  const q = String(query || '').trim();
   if (env?.DB) {
     try {
-      const { results } = await env.DB.prepare(
-        'SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint FROM stops LIMIT 2000'
-      ).all();
-      if (results && results.length > 0) {
-        return results.map((s) => ({
-          ...s,
-          routes: s.routes_hint ? s.routes_hint.split(',').filter(Boolean) : []
-        }));
+      if (!q) {
+        const { results } = await env.DB.prepare(
+          'SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint FROM stops ORDER BY stop_name ASC LIMIT ?'
+        )
+          .bind(limit)
+          .all();
+        if (results && results.length > 0) return results.map(mapStopRow);
+      } else {
+        const like = `%${q.toLowerCase()}%`;
+        const { results } = await env.DB.prepare(
+          `SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint
+           FROM stops
+           WHERE lower(stop_code) LIKE ? OR lower(stop_id) LIKE ? OR lower(stop_name) LIKE ? OR lower(routes_hint) LIKE ?
+           ORDER BY CASE WHEN lower(stop_code) = ? OR lower(stop_id) = ? THEN 0 ELSE 1 END, stop_name ASC
+           LIMIT ?`
+        )
+          .bind(like, like, like, like, q.toLowerCase(), q.toLowerCase(), limit)
+          .all();
+        if (results && results.length > 0) return results.map(mapStopRow);
       }
     } catch {
-      // Fallback to built-in seed catalog if table not populated
+      // Fall back to built-in seed catalog if table not populated
     }
   }
-  return DUBLIN_STOPS;
+  return searchStops(q, DUBLIN_STOPS, limit);
+}
+
+async function findNearbyStopsInDb(env, lat, lon, limit = 5, maxMeters = 5000) {
+  if (env?.DB) {
+    try {
+      const dLat = maxMeters / 111000;
+      const cosLat = Math.max(0.1, Math.cos((lat * Math.PI) / 180));
+      const dLon = maxMeters / (111000 * cosLat);
+      const { results } = await env.DB.prepare(
+        `SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint
+         FROM stops
+         WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?
+         LIMIT 250`
+      )
+        .bind(lat - dLat, lat + dLat, lon - dLon, lon + dLon)
+        .all();
+      if (results && results.length > 0) {
+        return findNearbyStops(lat, lon, results.map(mapStopRow), limit, maxMeters);
+      }
+    } catch {
+      // Fall back to built-in seed catalog if table not populated
+    }
+  }
+  return findNearbyStops(lat, lon, DUBLIN_STOPS, limit, maxMeters);
+}
+
+async function lookupStopName(env, stopId) {
+  if (!stopId) return null;
+  const code = String(stopId).trim();
+  if (env?.DB) {
+    try {
+      const row = await env.DB.prepare(
+        'SELECT stop_id, stop_code, stop_name FROM stops WHERE stop_code = ? OR stop_id = ? LIMIT 1'
+      )
+        .bind(code, code)
+        .first();
+      if (row?.stop_name) return row.stop_name;
+    } catch {
+      // Fall back to seed stops
+    }
+  }
+  const seed = DUBLIN_STOPS.find((s) => s.stop_code === code || s.stop_id === code);
+  return seed ? seed.stop_name : null;
 }
 
 async function handleCreateReport(request, env, rawPayload) {
@@ -130,9 +207,28 @@ async function handleCreateReport(request, env, rawPayload) {
   }
 
   const ip = getClientIp(request);
-  const turnstile = await verifyTurnstile(rawPayload?.turnstile_token, ip, env);
-  if (!turnstile.ok) {
-    return json({ ok: false, error: turnstile.error }, 403);
+  const report = validation.value;
+
+  // Enrich generic "Stop 2825" names from GTFS/seed catalog when possible
+  if (report.stop_id && (!report.stop_name || report.stop_name === `Stop ${report.stop_id}`)) {
+    const resolvedName = await lookupStopName(env, report.stop_id);
+    if (resolvedName) {
+      report.stop_name = resolvedName;
+    }
+  }
+
+  let forceAgentPending = false;
+  if (report.source === 'agent' && env?.TURNSTILE_SECRET_KEY && !rawPayload?.turnstile_token) {
+    if (!isAgentKeyAuthorized(request, env)) {
+      // Allow external AI agents to submit per /llms.txt without a browser Turnstile token,
+      // but hold unverified agent posts for manual moderation under a stricter rate limit.
+      forceAgentPending = true;
+    }
+  } else {
+    const turnstile = await verifyTurnstile(rawPayload?.turnstile_token, ip, env);
+    if (!turnstile.ok) {
+      return json({ ok: false, error: turnstile.error }, 403);
+    }
   }
 
   const salt = env?.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
@@ -142,8 +238,10 @@ async function handleCreateReport(request, env, rawPayload) {
     ? await sha256Hex(`${salt}:device:${deviceToken}`)
     : ip_hash;
 
-  // Rate limiting per IP hash per rolling hour
-  const maxPerHour = Math.max(1, Number(env?.RATE_LIMIT_PER_HOUR || 20));
+  // Rate limiting per IP hash per rolling hour (stricter for unverified agent posts)
+  const baseMaxPerHour = Math.max(1, Number(env?.RATE_LIMIT_PER_HOUR || 20));
+  const agentMaxPerHour = Math.max(1, Number(env?.AGENT_RATE_LIMIT_PER_HOUR || 5));
+  const maxPerHour = forceAgentPending ? Math.min(baseMaxPerHour, agentMaxPerHour) : baseMaxPerHour;
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
   const rateRow = await env.DB.prepare(
     'SELECT COUNT(*) AS cnt FROM reports WHERE ip_hash = ? AND created_at >= ?'
@@ -157,8 +255,6 @@ async function handleCreateReport(request, env, rawPayload) {
       429
     );
   }
-
-  const report = validation.value;
 
   // Idempotent outbox retry: if client_id is a valid UUID and already exists for this device, return it
   const rawClientId = String(rawPayload?.client_id || '').trim();
@@ -228,6 +324,10 @@ async function handleCreateReport(request, env, rawPayload) {
     status = 'duplicate';
     modAction = 'duplicate';
     modReason = `duplicate_of:${existingDup.id}`;
+  } else if (forceAgentPending) {
+    status = 'pending';
+    modAction = 'auto_flag';
+    modReason = 'agent_unverified';
   } else if (modCheck.flagged) {
     status = 'pending';
     modAction = 'auto_flag';
@@ -455,17 +555,21 @@ async function handleStats(env) {
     .sort((a, b) => a.day.localeCompare(b.day))
     .slice(-30);
 
-  return json({
-    ok: true,
-    label: 'Community ghost-bus reports (not official NTA cancellation figures)',
-    total_approved_reports: rows.length,
-    by_mode: byMode,
-    by_route: topRoutes,
-    by_stop: topStops,
-    by_behaviour: behaviours,
-    by_hour_dublin: byHour,
-    by_day: days
-  });
+  return json(
+    {
+      ok: true,
+      label: 'Community ghost-bus reports (not official NTA cancellation figures)',
+      total_approved_reports: rows.length,
+      by_mode: byMode,
+      by_route: topRoutes,
+      by_stop: topStops,
+      by_behaviour: behaviours,
+      by_hour_dublin: byHour,
+      by_day: days
+    },
+    200,
+    { 'Cache-Control': 'public, max-age=30' }
+  );
 }
 
 async function handleAdminList(request, env, url) {
@@ -582,12 +686,17 @@ export default {
         submissions_paused: String(env?.SUBMISSIONS_PAUSED || 'false').toLowerCase() === 'true',
         auto_approve: String(env?.AUTO_APPROVE ?? 'true').toLowerCase() === 'true',
         turnstile_site_key: env?.TURNSTILE_SITE_KEY || '',
+        using_default_salt: !env?.IP_HASH_SALT,
         feed_version: FEED_VERSION
       });
     }
 
     if (pathname === '/api/routes' && request.method === 'GET') {
-      return json({ ok: true, feed_version: FEED_VERSION, routes: DUBLIN_ROUTES });
+      return json(
+        { ok: true, feed_version: FEED_VERSION, routes: DUBLIN_ROUTES },
+        200,
+        { 'Cache-Control': 'public, max-age=300' }
+      );
     }
 
     if (pathname === '/api/stops/nearby' && request.method === 'GET') {
@@ -596,15 +705,13 @@ export default {
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
         return json({ ok: false, error: 'Provide valid lat and lon query parameters.' }, 400);
       }
-      const catalog = await getStopsCatalog(env);
-      const stops = findNearbyStops(lat, lon, catalog, 5, 5000);
+      const stops = await findNearbyStopsInDb(env, lat, lon, 5, 5000);
       return json({ ok: true, stops });
     }
 
     if (pathname === '/api/stops/search' && request.method === 'GET') {
       const q = url.searchParams.get('q') || '';
-      const catalog = await getStopsCatalog(env);
-      const stops = searchStops(q, catalog, 10);
+      const stops = await searchStopsInDb(env, q, 10);
       return json({ ok: true, stops });
     }
 
@@ -706,9 +813,18 @@ export default {
       return json({ ok: false, error: 'Not found.' }, 404);
     }
 
-    // Serve static PWA assets
+    // Serve static PWA assets with security headers
     if (env?.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      const headers = new Headers(assetRes.headers);
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+        if (!headers.has(k)) headers.set(k, v);
+      }
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers
+      });
     }
 
     return new Response('Not found', { status: 404 });

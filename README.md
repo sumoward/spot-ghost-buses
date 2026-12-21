@@ -7,14 +7,13 @@ One-tap mobile-first PWA and Cloudflare Workers + D1 backend for reporting Dubli
 ## Features (Launchable Beta)
 
 - **One codebase for web, Android, and iPhone** — installable Progressive Web App (`manifest.webmanifest` + Service Worker + home screen icons), zero app-store fees.
-- **Two-choice home screen:**
-  - **Report a ghost bus NOW:** uses optional coarse GPS (~100m rounding) to suggest the nearest Dublin bus stop, confirms route/direction/behaviour, and submits in minimal taps.
-  - **Report one from earlier:** quick time presets (`30 mins ago`, `This morning`, `Yesterday evening`, or custom date/time) for incidents reported after leaving the stop.
-  - **1-tap Usual Journey shortcut:** save your regular route/stop once to unlock a yellow 1-tap button on the home screen.
-- **Offline-first outbox & 10-second Undo:** works with weak/no signal at the bus stop, queues reports locally, retries automatically when online, and supports 10-second Undo (cancels both local and server records).
-- **Public community tally & open data:** live tallies by route and behaviour, recent approved reports, and CC BY 4.0 CSV/JSON exports — explicitly labelled as community reports, not official NTA statistics.
-- **Abuse & privacy controls:** no accounts, no tracking cookies, salted IP hashes, per-IP rate limiting, duplicate-window flagging, profanity/link manual moderation queue, optional Cloudflare Turnstile, kill-switch env flag, and 90-day retention purge for unapproved rows.
-- **AI / paste-friendly:** supports one-line `GHOST route=14 stop="…" behaviour=disappeared` via `/api/agent` and `/llms.txt`.
+- **Minimal two-field mobile home screen:** enter **Bus route** (and optional **Bus stop** / **GPS**), tap **Ghost bus spotted** — timestamp is recorded automatically, followed by a live **24-hour Dublin sightings graph** right on screen.
+- **Menu drawer for secondary tools:**
+  - **Earlier / Details:** quick time presets (`30 mins ago`, `This morning`, `Yesterday evening`, or custom date/time), direction, behaviour, note, and **1-tap Usual Journey** shortcut.
+  - **Public Tally:** live tallies by stop, route, hour of day (Dublin time), and behaviour, plus CC BY 4.0 CSV/JSON exports — explicitly labelled as community reports, not official NTA statistics.
+  - **My Reports & Offline Outbox:** works with weak/no signal at the bus stop, queues reports locally, retries automatically when online, and supports 10-second Undo (cancels both local and server records).
+- **Moderation & privacy controls:** no accounts, no tracking cookies, salted IP hashes, per-IP rate limiting, duplicate-window flagging, profanity/link manual moderation queue (`/admin.html` + `/api/admin/*` behind Cloudflare Access), optional Cloudflare Turnstile, kill-switch env flag, and 90-day retention purge for unapproved rows.
+- **AI / paste-friendly:** supports one-line `GHOST route=14 stop="…" behaviour=disappeared` via `/api/agent` and `/llms.txt` (when Turnstile is enabled, unverified external agent posts queue as `pending` under a stricter rate limit unless authorized via optional `AGENT_API_KEY`).
 
 ## Running locally
 
@@ -54,14 +53,14 @@ npm test
    ```bash
    npm run deploy
    ```
-7. Optionally bind a custom domain (e.g. `spotghostbuses.ie`) in Cloudflare Workers & Pages -> Custom Domains, and put `/api/admin/*` behind Cloudflare Access.
+7. Bind your custom domains in Cloudflare Workers & Pages -> Custom Domains (e.g. `spotghostbuses.com` primary, with `spotghostbuses.ie` redirecting to it), and put `/admin.html` and `/api/admin/*` behind Cloudflare Access.
 
 ## Refreshing Dublin stops from NTA/TFI GTFS
 
-Download the official TFI GTFS zip, unzip it, and generate a D1 seed migration:
+Download the official TFI GTFS zip, unzip it, and generate a D1 seed migration (imports `routes.txt`, `stops.txt`, and `routes_hint` via `trips.txt`/`stop_times.txt`):
 
 ```bash
-node scripts/import-gtfs.mjs /path/to/gtfs-folder > migrations/0002_gtfs_seed.sql
+node scripts/import-gtfs.mjs /path/to/gtfs-folder > migrations/0003_gtfs_seed.sql
 npm run db:migrate:local
 ```
 

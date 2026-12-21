@@ -253,16 +253,18 @@ export function reportsToCsv(rows) {
   return lines.join('\n') + '\n';
 }
 
+const DUBLIN_DTF = new Intl.DateTimeFormat('en-IE', {
+  timeZone: 'Europe/Dublin',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  hour12: false
+});
+
 export function getDublinHourAndDay(isoString) {
   const date = new Date(isoString);
-  const parts = new Intl.DateTimeFormat('en-IE', {
-    timeZone: 'Europe/Dublin',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    hour12: false
-  }).formatToParts(date);
+  const parts = DUBLIN_DTF.formatToParts(date);
 
   const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
   const hour = Number(map.hour === '24' ? '00' : map.hour);

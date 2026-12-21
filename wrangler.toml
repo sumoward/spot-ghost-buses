@@ -23,6 +23,8 @@ SUBMISSIONS_PAUSED = "false"
 DEDUPE_WINDOW_MINUTES = "15"
 # Max reports per IP hash per rolling hour
 RATE_LIMIT_PER_HOUR = "20"
+# Stricter rate limit per IP hash per rolling hour for unverified /api/agent posts when Turnstile is enabled
+AGENT_RATE_LIMIT_PER_HOUR = "5"
 # Public Turnstile site key (leave empty for local dev / Turnstile disabled)
 TURNSTILE_SITE_KEY = ""
 # Retention days for pending/rejected rows (used by scheduled purge)
@@ -32,6 +34,7 @@ PENDING_RETENTION_DAYS = "90"
 #   TURNSTILE_SECRET_KEY
 #   IP_HASH_SALT
 #   ADMIN_TOKEN
+#   AGENT_API_KEY (optional: trusted AI agent bypass for Turnstile)
 
 [triggers]
 crons = ["0 3 * * *"]

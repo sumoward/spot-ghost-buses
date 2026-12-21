@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Moderation Queue — Spot Ghost Buses</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="sheet" style="min-height:100svh; border-top:none;">
+    <div class="container">
+      <div class="menu-header">
+        <a href="/" class="btn btn-secondary btn-small">← App</a>
+        <span class="menu-title">Moderation Queue</span>
+      </div>
+
+      <div class="card">
+        <h2>Admin authentication</h2>
+        <p class="muted">Protect <code>/admin.html</code> and <code>/api/admin/*</code> behind Cloudflare Access, and enter your <code>ADMIN_TOKEN</code> below (kept in session memory only).</p>
+        <div class="field">
+          <label for="admin-token">Admin bearer token</label>
+          <input id="admin-token" type="password" autocomplete="off" placeholder="Paste ADMIN_TOKEN">
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn btn-primary btn-small" id="load-btn">Load queue</button>
+          <select id="status-select" style="min-height:40px; padding:6px 10px; border:2px solid var(--border); border-radius:10px;">
+            <option value="pending">pending</option>
+            <option value="approved">approved</option>
+            <option value="duplicate">duplicate</option>
+            <option value="rejected">rejected</option>
+            <option value="withdrawn">withdrawn</option>
+          </select>
+        </div>
+        <p class="muted" id="admin-status" aria-live="polite" style="margin-top:10px;"></p>
+      </div>
+
+      <div class="card">
+        <h2 id="queue-heading">Reports</h2>
+        <ul class="report-list" id="queue-list">
+          <li class="muted">Enter your admin token and tap Load queue.</li>
+        </ul>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    const $ = (id) => document.getElementById(id);
+    const TOKEN_KEY = 'sgb_admin_token_session';
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function getToken() {
+      const val = $('admin-token').value.trim();
+      if (val) sessionStorage.setItem(TOKEN_KEY, val);
+      return val || sessionStorage.getItem(TOKEN_KEY) || '';
+    }
+
+    const saved = sessionStorage.getItem(TOKEN_KEY);
+    if (saved) $('admin-token').value = saved;
+
+    async function loadQueue() {
+      const token = getToken();
+      if (!token) {
+        $('admin-status').textContent = 'Enter ADMIN_TOKEN first.';
+        return;
+      }
+      const status = $('status-select').value;
+      $('admin-status').textContent = `Loading ${status} reports…`;
+      try {
+        const res = await fetch(`/api/admin/reports?status=${encodeURIComponent(status)}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          $('admin-status').textContent = data.error || `Error ${res.status}`;
+          return;
+        }
+        const reports = data.reports || [];
+        $('queue-heading').textContent = `${status} reports (${reports.length})`;
+        $('admin-status').textContent = `Loaded ${reports.length} ${status} report(s).`;
+        if (reports.length === 0) {
+          $('queue-list').innerHTML = `<li class="muted">No ${esc(status)} reports.</li>`;
+          return;
+        }
+        $('queue-list').innerHTML = reports
+          .map((r) => {
+            const title = [r.route ? `Route ${r.route}` : '', r.stop_name || (r.stop_id ? `Stop ${r.stop_id}` : '')]
+              .filter(Boolean)
+              .join(' · ') || 'Ghost bus';
+            return `<li class="report-item" style="flex-direction:column;">
+              <div>
+                <strong>${esc(title)}</strong> ${r.direction ? `(${esc(r.direction)})` : ''}
+                <div class="muted">${esc(r.occurred_at)} · ${esc(r.behaviour)} · source: ${esc(r.source)}</div>
+                ${r.note ? `<div class="muted">"${esc(r.note)}"</div>` : ''}
+              </div>
+              <div class="row-actions" style="margin-top:4px;">
+                <button type="button" class="btn btn-primary btn-small" data-act="approve" data-id="${esc(r.id)}">Approve</button>
+                <button type="button" class="btn btn-secondary btn-small" data-act="duplicate" data-id="${esc(r.id)}">Duplicate</button>
+                <button type="button" class="btn btn-danger btn-small" data-act="reject" data-id="${esc(r.id)}">Reject</button>
+              </div>
+            </li>`;
+          })
+          .join('');
+
+        $('queue-list').querySelectorAll('button[data-act]').forEach((btn) => {
+          btn.onclick = () => moderate(btn.dataset.id, btn.dataset.act);
+        });
+      } catch {
+        $('admin-status').textContent = 'Network error loading queue.';
+      }
+    }
+
+    async function moderate(id, action) {
+      const token = getToken();
+      const res = await fetch(`/api/admin/reports/${encodeURIComponent(id)}/moderate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ action, reason: `admin_ui_${action}` })
+      });
+      if (res.ok) {
+        loadQueue();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        $('admin-status').textContent = data.error || `Failed (${res.status})`;
+      }
+    }
+
+    $('load-btn').onclick = loadQueue;
+    $('status-select').onchange = loadQueue;
+  </script>
+</body>
+</html>

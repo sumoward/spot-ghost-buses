@@ -54,8 +54,6 @@
           <div class="quick-stop-hint" id="quick-stop-hint" aria-live="polite"></div>
         </div>
 
-        <div id="turnstile-container" class="field" hidden></div>
-
         <button type="submit" class="btn btn-hero-now" id="quick-submit-btn">
           Ghost bus spotted
         </button>
@@ -63,11 +61,26 @@
           Timestamp recorded automatically on submit
         </div>
       </form>
+      <div class="submit-graph-card" id="submit-graph-card" aria-live="polite" hidden>
+        <div class="submit-graph-head">
+          <strong id="submit-graph-title">Live Dublin sightings by hour</strong>
+          <div class="submit-graph-actions">
+            <button type="button" class="quick-gps-link" id="submit-graph-tally-btn">Full tally</button>
+            <button type="button" class="quick-gps-link" id="submit-graph-close-btn" aria-label="Close graph">×</button>
+          </div>
+        </div>
+        <div class="hour-chart" id="submit-hour-chart" role="img" aria-label="Hourly ghost bus sightings chart"></div>
+        <div class="submit-graph-foot" id="submit-graph-foot"></div>
+      </div>
       <button type="button" class="btn btn-hero-usual" id="hero-usual-btn" hidden>
         Log usual stop NOW
       </button>
     </div>
   </header>
+
+  <div class="turnstile-bar" id="turnstile-bar" hidden>
+    <div id="turnstile-container"></div>
+  </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden>
     <span id="toast-msg"></span>
@@ -226,6 +239,9 @@
           <ul class="bar-list" id="tally-routes">
             <li class="muted">Loading public tally…</li>
           </ul>
+
+          <h3>By hour of day (Dublin time)</h3>
+          <div class="hour-chart hour-chart-sheet" id="tally-hours" role="img" aria-label="Sightings by hour of day in Dublin time"></div>
 
           <h3>By behaviour</h3>
           <ul class="bar-list" id="tally-behaviours"></ul>

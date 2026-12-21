@@ -130,14 +130,15 @@ function resolveStopInput(raw) {
   if (!cleaned) return null;
   const numMatch = cleaned.match(/^(?:stop\s*#?\s*)?(\d{1,6})$/i);
   const code = numMatch ? numMatch[1] : null;
-  const match = SEED_STOPS.find((s) =>
+  const catalog = [...dynamicStops, ...SEED_STOPS];
+  const match = catalog.find((s) =>
     code
-      ? String(s.stop_id) === code
+      ? String(s.stop_code || s.stop_id) === code
       : s.stop_name.toLowerCase() === cleaned.toLowerCase()
   );
   if (match) {
     return {
-      stop_id: String(match.stop_id),
+      stop_id: String(match.stop_code || match.stop_id),
       stop_name: match.stop_name,
       matched: match
     };
@@ -154,6 +155,25 @@ function resolveStopInput(raw) {
     stop_name: cleaned,
     matched: null
   };
+}
+
+function scheduleStopSearch(raw) {
+  const q = String(raw || '').trim();
+  if (stopSearchTimer) clearTimeout(stopSearchTimer);
+  if (q.length < 2 || !navigator.onLine) return;
+  stopSearchTimer = setTimeout(async () => {
+    try {
+      const res = await fetch(`/api/stops/search?q=${encodeURIComponent(q)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!Array.isArray(data.stops) || data.stops.length === 0) return;
+      dynamicStops = data.stops;
+      populateStopDatalist(data.stops);
+      renderQuickStopHint($('quick-stop')?.value || '');
+    } catch {
+      // Offline or transient error — keep seed stops
+    }
+  }, 200);
 }
 
 function updateLiveTimestamp() {
@@ -193,6 +213,10 @@ let deferredInstallPrompt = null;
 let turnstileSiteKey = '';
 let turnstileToken = '';
 let turnstileWidgetId = null;
+let turnstileInitPromise = null;
+let isSubmitting = false;
+let stopSearchTimer = null;
+let dynamicStops = [];
 
 // --- Toast & 10-second Undo ---
 function showToast(message, { isError = false, undoLocalId = null } = {}) {
@@ -456,11 +480,23 @@ function renderDirectionChips(route) {
   }
 }
 
-function populateStopDatalist() {
+function populateStopDatalist(extraStops = []) {
   const dl = $('stop-datalist');
-  dl.innerHTML = SEED_STOPS.map(
-    (s) => `<option value="${escapeHtml(s.stop_id)}">Stop ${escapeHtml(s.stop_id)} · ${escapeHtml(s.stop_name)} (${escapeHtml(s.routes.join(', '))})</option>`
-  ).join('');
+  if (!dl) return;
+  const seen = new Set();
+  const merged = [];
+  for (const s of [...extraStops, ...SEED_STOPS]) {
+    const id = String(s.stop_code || s.stop_id || '');
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    merged.push({ ...s, stop_id: id, routes: Array.isArray(s.routes) ? s.routes : [] });
+  }
+  dl.innerHTML = merged
+    .map(
+      (s) =>
+        `<option value="${escapeHtml(s.stop_id)}">Stop ${escapeHtml(s.stop_id)} · ${escapeHtml(s.stop_name)}${s.routes.length ? ` (${escapeHtml(s.routes.join(', '))})` : ''}</option>`
+    )
+    .join('');
 }
 
 // --- Usual Journey ---
@@ -500,57 +536,129 @@ function saveUsualFromValues(values) {
   showToast(`Saved usual: ${formatReportTitle(usualJourney)}.`);
 }
 
+function setSubmittingState(busy) {
+  isSubmitting = busy;
+  for (const id of ['quick-submit-btn', 'hero-usual-btn', 'submit-btn']) {
+    const btn = $(id);
+    if (btn) btn.disabled = busy;
+  }
+}
+
+function getCurrentDublinHour() {
+  try {
+    const h = new Intl.DateTimeFormat('en-IE', {
+      timeZone: 'Europe/Dublin',
+      hour: '2-digit',
+      hour12: false
+    }).format(new Date());
+    const n = Number(h);
+    return Number.isFinite(n) ? (n === 24 ? 0 : n) : new Date().getHours();
+  } catch {
+    return new Date().getHours();
+  }
+}
+
+function renderHourChart(container, byHour = []) {
+  if (!container) return;
+  const hours = Array.from({ length: 24 }, (_, hour) => {
+    const match = byHour.find((h) => Number(h.hour) === hour);
+    return { hour, count: Number(match?.count || 0) };
+  });
+  const maxCount = Math.max(1, ...hours.map((h) => h.count));
+  const nowHour = getCurrentDublinHour();
+  container.innerHTML = hours
+    .map((h) => {
+      const pct = h.count > 0 ? Math.max(14, Math.round((h.count / maxCount) * 100)) : 5;
+      const isNow = h.hour === nowHour;
+      const label = h.hour % 6 === 0 ? String(h.hour).padStart(2, '0') : '';
+      return `<div class="hour-col" title="${String(h.hour).padStart(2, '0')}:00 · ${h.count} report${h.count === 1 ? '' : 's'}">
+        <div class="hour-bar${isNow ? ' now' : ''}" style="height:${pct}%"></div>
+        <span class="hour-label">${label}</span>
+      </div>`;
+    })
+    .join('');
+}
+
+async function showPostSubmitGraph(submittedRecord) {
+  const card = $('submit-graph-card');
+  if (!card) return;
+  try {
+    const res = await fetch('/api/stats');
+    if (!res.ok) return;
+    const stats = await res.json();
+    renderHourChart($('submit-hour-chart'), stats.by_hour_dublin || []);
+    const total = Number(stats.total_approved_reports || 0);
+    const routeHit = submittedRecord?.route
+      ? (stats.by_route || []).find((r) => r.route === submittedRecord.route)
+      : null;
+    $('submit-graph-title').textContent = submittedRecord?.route
+      ? `Live sightings · Route ${submittedRecord.route} (${routeHit ? routeHit.count : 1} logged)`
+      : 'Live Dublin sightings by hour';
+    $('submit-graph-foot').innerHTML = `<span>${total} community report${total === 1 ? '' : 's'} total</span><span>Current hour highlighted</span>`;
+    card.hidden = false;
+  } catch {
+    // Offline — skip live graph
+  }
+}
+
 // --- Submission & Offline Outbox ---
 async function submitReport(payload) {
-  const localRecord = {
-    local_id: crypto.randomUUID ? crypto.randomUUID() : `local-${Date.now()}`,
-    server_id: null,
-    synced: false,
-    status: 'queued',
-    created_at: new Date().toISOString(),
-    ...payload
-  };
+  if (isSubmitting) return;
+  setSubmittingState(true);
+  try {
+    const localRecord = {
+      local_id: crypto.randomUUID ? crypto.randomUUID() : `local-${Date.now()}`,
+      server_id: null,
+      synced: false,
+      status: 'queued',
+      created_at: new Date().toISOString(),
+      ...payload
+    };
 
-  myReports.unshift(localRecord);
-  saveJson(STORAGE_KEYS.reports, myReports);
-  renderMyReports();
-
-  if (!navigator.onLine) {
-    showToast('Saved offline — will sync automatically when you reconnect.', {
-      undoLocalId: localRecord.local_id
-    });
-    return;
-  }
-
-  const result = await sendToServer(localRecord);
-  if (result.ok) {
-    localRecord.synced = true;
-    localRecord.server_id = result.id;
-    localRecord.status = result.status;
+    myReports.unshift(localRecord);
     saveJson(STORAGE_KEYS.reports, myReports);
     renderMyReports();
 
-    const title = formatReportTitle(localRecord);
-    const stamp = formatTime(localRecord.occurred_at);
-    const msg =
-      result.status === 'duplicate'
-        ? `Logged ${title} at ${stamp} (flagged as recent duplicate).`
-        : result.status === 'pending'
-          ? `Logged ${title} at ${stamp} (queued for moderation).`
-          : `Ghost bus spotted — ${title} (${stamp})!`;
+    if (!navigator.onLine) {
+      showToast('Saved offline — will sync automatically when you reconnect.', {
+        undoLocalId: localRecord.local_id
+      });
+      return;
+    }
 
-    showToast(msg, { undoLocalId: localRecord.local_id });
-    refreshPublicTally();
-  } else if (result.networkError) {
-    showToast('Saved on your phone — queued to sync when connection returns.', {
-      undoLocalId: localRecord.local_id
-    });
-  } else {
-    // Validation or rate-limit rejection from server: remove failed item from outbox
-    myReports = myReports.filter((r) => r.local_id !== localRecord.local_id);
-    saveJson(STORAGE_KEYS.reports, myReports);
-    renderMyReports();
-    showToast(result.error || 'Could not submit report.', { isError: true });
+    const result = await sendToServer(localRecord);
+    if (result.ok) {
+      localRecord.synced = true;
+      localRecord.server_id = result.id;
+      localRecord.status = result.status;
+      saveJson(STORAGE_KEYS.reports, myReports);
+      renderMyReports();
+
+      const title = formatReportTitle(localRecord);
+      const stamp = formatTime(localRecord.occurred_at);
+      const msg =
+        result.status === 'duplicate'
+          ? `Logged ${title} at ${stamp} (flagged as recent duplicate).`
+          : result.status === 'pending'
+            ? `Logged ${title} at ${stamp} (queued for moderation).`
+            : `Ghost bus spotted — ${title} (${stamp})!`;
+
+      showToast(msg, { undoLocalId: localRecord.local_id });
+      refreshPublicTally();
+      showPostSubmitGraph(localRecord);
+    } else if (result.networkError) {
+      showToast('Saved on your phone — queued to sync when connection returns.', {
+        undoLocalId: localRecord.local_id
+      });
+    } else {
+      // Validation or rate-limit rejection from server: remove failed item from outbox
+      myReports = myReports.filter((r) => r.local_id !== localRecord.local_id);
+      saveJson(STORAGE_KEYS.reports, myReports);
+      renderMyReports();
+      showToast(result.error || 'Could not submit report.', { isError: true });
+    }
+  } finally {
+    setSubmittingState(false);
   }
 }
 
@@ -602,43 +710,53 @@ function resetTurnstile() {
 }
 
 async function initTurnstile() {
-  try {
-    const res = await fetch('/api/health');
-    if (!res.ok) return;
-    const data = await res.json();
-    turnstileSiteKey = String(data.turnstile_site_key || '').trim();
-    if (!turnstileSiteKey) return;
+  if (turnstileInitPromise) return turnstileInitPromise;
+  turnstileInitPromise = (async () => {
+    try {
+      const res = await fetch('/api/health');
+      if (!res.ok) return;
+      const data = await res.json();
+      turnstileSiteKey = String(data.turnstile_site_key || '').trim();
+      if (!turnstileSiteKey) return;
 
-    const container = $('turnstile-container');
-    container.hidden = false;
+      const bar = $('turnstile-bar');
+      const container = $('turnstile-container');
+      if (bar) bar.hidden = false;
+      if (container) container.hidden = false;
 
-    const renderWidget = () => {
-      if (!window.turnstile || turnstileWidgetId !== null) return;
-      turnstileWidgetId = window.turnstile.render(container, {
-        sitekey: turnstileSiteKey,
-        callback: (token) => {
-          turnstileToken = token;
-        },
-        'expired-callback': () => {
-          turnstileToken = '';
-        }
-      });
-    };
+      const renderWidget = () => {
+        if (!window.turnstile || turnstileWidgetId !== null) return;
+        turnstileWidgetId = window.turnstile.render(container, {
+          sitekey: turnstileSiteKey,
+          callback: (token) => {
+            turnstileToken = token;
+          },
+          'expired-callback': () => {
+            turnstileToken = '';
+          }
+        });
+      };
 
-    if (window.turnstile) {
-      renderWidget();
-      return;
+      if (window.turnstile) {
+        renderWidget();
+        return;
+      }
+
+      if (!document.querySelector('script[data-turnstile-script]')) {
+        const script = document.createElement('script');
+        script.dataset.turnstileScript = 'true';
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.onload = renderWidget;
+        document.head.appendChild(script);
+      }
+    } catch {
+      // Allow retry when connection returns
+      turnstileInitPromise = null;
     }
-
-    const script = document.createElement('script');
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-    script.async = true;
-    script.defer = true;
-    script.onload = renderWidget;
-    document.head.appendChild(script);
-  } catch {
-    // Ignore offline health check failure
-  }
+  })();
+  return turnstileInitPromise;
 }
 
 async function syncOutbox({ silent = false } = {}) {
@@ -724,17 +842,20 @@ function exportMyCsv() {
     return;
   }
   const esc = (v) => {
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
     let s = String(v ?? '');
-    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const headers = ['occurred_at', 'report_mode', 'route', 'stop_name', 'direction', 'behaviour', 'note', 'status'];
   const rows = [headers.join(','), ...myReports.map((r) => headers.map((h) => esc(r[h])).join(','))];
   const blob = new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
+  a.href = url;
   a.download = 'my-ghost-bus-reports.csv';
   a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // --- Public Tally ---
@@ -790,6 +911,8 @@ async function refreshPublicTally() {
         .join('');
     }
 
+    renderHourChart($('tally-hours'), stats.by_hour_dublin || []);
+
     const behEl = $('tally-behaviours');
     const behs = stats.by_behaviour || [];
     const maxBeh = Math.max(1, ...behs.map((b) => b.count));
@@ -829,11 +952,6 @@ async function refreshPublicTally() {
 
 // --- Menu drawer ---
 function openMenu(tabName = 'report') {
-  const turnstile = $('turnstile-container');
-  const submitBtn = $('submit-btn');
-  if (turnstile && submitBtn && submitBtn.parentNode) {
-    submitBtn.parentNode.insertBefore(turnstile, submitBtn);
-  }
   $('home-screen').hidden = true;
   $('menu-sheet').hidden = false;
   $('menu-toggle-btn').setAttribute('aria-expanded', 'true');
@@ -842,11 +960,6 @@ function openMenu(tabName = 'report') {
 }
 
 function closeMenu() {
-  const turnstile = $('turnstile-container');
-  const quickSubmitBtn = $('quick-submit-btn');
-  if (turnstile && quickSubmitBtn && quickSubmitBtn.parentNode) {
-    quickSubmitBtn.parentNode.insertBefore(turnstile, quickSubmitBtn);
-  }
   $('menu-sheet').hidden = true;
   $('home-screen').hidden = false;
   $('menu-toggle-btn').setAttribute('aria-expanded', 'false');
@@ -930,6 +1043,14 @@ function init() {
 
   $('menu-toggle-btn').onclick = () => openMenu('report');
   $('menu-close-btn').onclick = closeMenu;
+  if ($('submit-graph-close-btn')) {
+    $('submit-graph-close-btn').onclick = () => {
+      $('submit-graph-card').hidden = true;
+    };
+  }
+  if ($('submit-graph-tally-btn')) {
+    $('submit-graph-tally-btn').onclick = () => openMenu('tally');
+  }
 
   $('quick-route').addEventListener('input', (e) => {
     const val = e.target.value;
@@ -947,6 +1068,7 @@ function init() {
     const resolved = resolveStopInput(e.target.value);
     $('stop-name').value = resolved ? resolved.stop_name : '';
     $('stop-id').value = resolved?.stop_id || '';
+    scheduleStopSearch(e.target.value);
   });
 
   $('quick-gps-btn').onclick = () => requestLocation({ fillQuickInput: true });
@@ -1015,6 +1137,7 @@ function init() {
     $('stop-id').value = resolved?.stop_id || '';
     $('quick-stop').value = resolved?.stop_id || e.target.value;
     renderQuickStopHint($('quick-stop').value);
+    scheduleStopSearch(e.target.value);
   });
 
   document.querySelectorAll('[data-preset]').forEach((btn) => {
@@ -1130,7 +1253,7 @@ function init() {
         return;
       }
       $('agent-line').value = '';
-      showToast(`Submitted one-line report for Route ${data.report.route}!`);
+      showToast(`Submitted one-line report: ${formatReportTitle(data.report)}!`);
       refreshPublicTally();
     } catch {
       showToast('You appear to be offline — use the main Report tab to save offline.', { isError: true });
