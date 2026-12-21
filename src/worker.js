@@ -16,6 +16,12 @@ import {
   validateReportPayload
 } from './lib/validation.js';
 
+const PUBLIC_CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Accept, Content-Type'
+};
+
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -491,7 +497,7 @@ async function queryApprovedReports(env, url, defaultLimit = 50, maxLimit = 500)
 
 async function handleStats(env) {
   if (!env?.DB) {
-    return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+    return json({ ok: false, error: 'Database binding DB is not configured.' }, 500, PUBLIC_CORS_HEADERS);
   }
 
   const { results } = await env.DB.prepare(
@@ -568,7 +574,7 @@ async function handleStats(env) {
       by_day: days
     },
     200,
-    { 'Cache-Control': 'public, max-age=30' }
+    { 'Cache-Control': 'public, max-age=30', ...PUBLIC_CORS_HEADERS }
   );
 }
 
@@ -663,6 +669,21 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    if (request.method === 'OPTIONS' && (pathname === '/api/stats' || pathname === '/api/reports')) {
+      return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...PUBLIC_CORS_HEADERS } });
+    }
+
+    if (pathname === '/dashboard' && request.method === 'GET' && env?.ASSETS) {
+      const assetUrl = new URL(request.url);
+      assetUrl.pathname = '/dashboard.html';
+      const assetRes = await env.ASSETS.fetch(new Request(assetUrl, request));
+      const headers = new Headers(assetRes.headers);
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+        if (!headers.has(k)) headers.set(k, v);
+      }
+      return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
+    }
+
     if (pathname === '/llms.txt' && request.method === 'GET') {
       return new Response(buildLlmsTxt(url.origin), {
         headers: { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS }
@@ -724,13 +745,17 @@ export default {
     }
 
     if (pathname === '/api/reports' && request.method === 'GET') {
-      if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+      if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500, PUBLIC_CORS_HEADERS);
       const data = await queryApprovedReports(env, url, 50, 200);
-      return json({
-        ok: true,
-        label: 'Community ghost-bus reports (not official NTA cancellation figures)',
-        ...data
-      });
+      return json(
+        {
+          ok: true,
+          label: 'Community ghost-bus reports (not official NTA cancellation figures)',
+          ...data
+        },
+        200,
+        PUBLIC_CORS_HEADERS
+      );
     }
 
     const reportDeleteMatch = pathname.match(/^\/api\/reports\/([a-f0-9-]{8,64})$/i);
