@@ -116,6 +116,72 @@ function formatTime(iso) {
   }
 }
 
+function formatReportTitle(r) {
+  const stopLabel = r.stop_id && r.stop_name && !r.stop_name.startsWith('Stop ')
+    ? `Stop ${r.stop_id} · ${r.stop_name}`
+    : r.stop_name || (r.stop_id ? `Stop ${r.stop_id}` : 'Unknown stop');
+  return r.route ? `Route ${r.route} · ${stopLabel}` : stopLabel;
+}
+
+function resolveStopInput(raw) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return null;
+  const numMatch = cleaned.match(/^(?:stop\s*#?\s*)?(\d{1,6})$/i);
+  const code = numMatch ? numMatch[1] : null;
+  const match = SEED_STOPS.find((s) =>
+    code
+      ? String(s.stop_id) === code
+      : s.stop_name.toLowerCase() === cleaned.toLowerCase()
+  );
+  if (match) {
+    return {
+      stop_id: String(match.stop_id),
+      stop_name: match.stop_name,
+      matched: match
+    };
+  }
+  if (code) {
+    return {
+      stop_id: code,
+      stop_name: `Stop ${code}`,
+      matched: null
+    };
+  }
+  return {
+    stop_id: null,
+    stop_name: cleaned,
+    matched: null
+  };
+}
+
+function updateLiveTimestamp() {
+  const el = $('quick-timestamp');
+  if (!el) return;
+  const nowStr = new Intl.DateTimeFormat('en-IE', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  }).format(new Date());
+  el.textContent = `Timestamp recorded automatically · ${nowStr}`;
+}
+
+function renderQuickStopHint(raw) {
+  const hint = $('quick-stop-hint');
+  if (!hint) return;
+  const resolved = resolveStopInput(raw);
+  if (!resolved) {
+    hint.textContent = '';
+    return;
+  }
+  if (resolved.matched) {
+    hint.textContent = `Stop ${resolved.stop_id} · ${resolved.stop_name}`;
+  } else if (resolved.stop_id) {
+    hint.textContent = `Stop ${resolved.stop_id}`;
+  } else {
+    hint.textContent = '';
+  }
+}
+
 let myReports = loadJson(STORAGE_KEYS.reports, []);
 let usualJourney = loadJson(STORAGE_KEYS.usual, null);
 let undoTimer = null;
@@ -234,14 +300,14 @@ function setReportMode(mode, { scrollToForm = false, autoGps = false } = {}) {
     $('gps-status').textContent = '';
     $('nearby-stops').innerHTML = '';
     $('form-heading').textContent = 'Report a ghost bus from earlier';
-    $('form-subtext').textContent = 'Pick roughly when it happened, choose the route and stop, and submit.';
+    $('form-subtext').textContent = 'Pick roughly when it happened, enter the stop number (and optional route), and submit.';
     if (!$('occurred-at').value) {
       const earlier = new Date(Date.now() - 30 * 60 * 1000);
       $('occurred-at').value = toDatetimeLocalValue(earlier);
     }
   } else {
     $('form-heading').textContent = 'Report a ghost bus at your stop now';
-    $('form-subtext').textContent = 'Share approximate location to pick the nearest stop, confirm your route, and tap submit.';
+    $('form-subtext').textContent = 'Enter the bus stop number and tap Ghost bus spotted — timestamp is recorded automatically. Route and extra details are optional.';
   }
 
   switchTab('report');
@@ -254,14 +320,17 @@ function setReportMode(mode, { scrollToForm = false, autoGps = false } = {}) {
 }
 
 // --- GPS & Nearest Stops ---
-async function requestLocation() {
+function requestLocation({ fillQuickInput = false } = {}) {
   const status = $('gps-status');
+  const quickHint = $('quick-stop-hint');
   if (!('geolocation' in navigator)) {
-    status.textContent = 'Location unavailable — type your stop below.';
+    status.textContent = 'Location unavailable — type your stop number.';
+    if (fillQuickInput && quickHint) quickHint.textContent = 'Location unavailable — type your stop number.';
     return;
   }
 
   status.textContent = 'Finding nearest bus stop…';
+  if (fillQuickInput && quickHint) quickHint.textContent = 'Finding nearest bus stop…';
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
       const lat = roundCoarse(pos.coords.latitude);
@@ -293,15 +362,24 @@ async function requestLocation() {
       if (stops.length > 0) {
         status.textContent = `Coarse location saved (~100m). Tap your stop:`;
         renderNearbyStops(stops);
-        if (!$('stop-name').value) {
+        if (fillQuickInput) {
+          const nearest = stops[0];
+          $('quick-stop').value = nearest.stop_id || nearest.stop_name;
+          if (quickHint) {
+            quickHint.textContent = `Stop ${nearest.stop_id} · ${nearest.stop_name} (~${nearest.distance_m}m)`;
+          }
+          selectStop(nearest);
+        } else if (!$('stop-name').value) {
           selectStop(stops[0]);
         }
       } else {
-        status.textContent = 'Coarse location saved (~100m). Type your stop name below.';
+        status.textContent = 'Coarse location saved (~100m). Type your stop number below.';
+        if (fillQuickInput && quickHint) quickHint.textContent = 'No nearby stop matched — type your stop number.';
       }
     },
     () => {
-      status.textContent = 'Location not shared — no problem, type your stop below.';
+      status.textContent = 'Location not shared — type your stop number below.';
+      if (fillQuickInput && quickHint) quickHint.textContent = 'Location not shared — type your stop number.';
     },
     { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
   );
@@ -310,8 +388,9 @@ async function requestLocation() {
 function selectStop(stop) {
   $('stop-name').value = stop.stop_name;
   $('stop-id').value = stop.stop_id || '';
-  if (!$('route').value && Array.isArray(stop.routes) && stop.routes.length > 0) {
-    setRouteValue(stop.routes[0]);
+  if ($('quick-stop') && !$('quick-stop').value) {
+    $('quick-stop').value = stop.stop_id || stop.stop_name;
+    renderQuickStopHint($('quick-stop').value);
   }
 }
 
@@ -377,7 +456,7 @@ function renderDirectionChips(route) {
 function populateStopDatalist() {
   const dl = $('stop-datalist');
   dl.innerHTML = SEED_STOPS.map(
-    (s) => `<option value="${escapeHtml(s.stop_name)}">Stop ${escapeHtml(s.stop_id)} · Routes ${escapeHtml(s.routes.join(', '))}</option>`
+    (s) => `<option value="${escapeHtml(s.stop_id)}">Stop ${escapeHtml(s.stop_id)} · ${escapeHtml(s.stop_name)} (${escapeHtml(s.routes.join(', '))})</option>`
   ).join('');
 }
 
@@ -387,33 +466,34 @@ function renderUsualJourney() {
   const summary = $('usual-summary');
   const clearBtn = $('clear-usual-btn');
 
-  if (usualJourney && usualJourney.route && usualJourney.stop_name) {
-    const label = `Route ${usualJourney.route} · ${usualJourney.stop_name}`;
-    heroBtn.textContent = `1-tap: Log ${label} NOW`;
+  if (usualJourney && usualJourney.stop_name) {
+    const label = formatReportTitle(usualJourney);
+    heroBtn.textContent = `1-tap: Ghost bus spotted · ${label}`;
     heroBtn.hidden = false;
     summary.textContent = `Saved: ${label}${usualJourney.direction ? ` (${usualJourney.direction})` : ''}`;
     clearBtn.hidden = false;
   } else {
     heroBtn.hidden = true;
-    summary.textContent = 'No usual journey saved yet. Save one to unlock the yellow 1-tap button on the home screen.';
+    summary.textContent = 'No usual stop saved yet. Save one to unlock the yellow 1-tap button on the home screen.';
     clearBtn.hidden = true;
   }
 }
 
 function saveUsualFromValues(values) {
-  if (!values.route || !values.stop_name) {
-    showToast('Enter a route and stop first to save your usual journey.', { isError: true });
+  const resolved = resolveStopInput(values.stop_name || values.stop_id);
+  if (!resolved) {
+    showToast('Enter a bus stop number first to save your usual stop.', { isError: true });
     return;
   }
   usualJourney = {
-    route: values.route.trim().toUpperCase(),
-    stop_id: values.stop_id || '',
-    stop_name: values.stop_name.trim(),
+    route: (values.route || '').trim().toUpperCase(),
+    stop_id: values.stop_id || resolved.stop_id || '',
+    stop_name: resolved.stop_name,
     direction: (values.direction || '').trim()
   };
   saveJson(STORAGE_KEYS.usual, usualJourney);
   renderUsualJourney();
-  showToast(`Saved usual journey: Route ${usualJourney.route} at ${usualJourney.stop_name}.`);
+  showToast(`Saved usual: ${formatReportTitle(usualJourney)}.`);
 }
 
 // --- Submission & Offline Outbox ---
@@ -446,12 +526,14 @@ async function submitReport(payload) {
     saveJson(STORAGE_KEYS.reports, myReports);
     renderMyReports();
 
+    const title = formatReportTitle(localRecord);
+    const stamp = formatTime(localRecord.occurred_at);
     const msg =
       result.status === 'duplicate'
-        ? `Logged Route ${localRecord.route} (flagged as recent duplicate).`
+        ? `Logged ${title} at ${stamp} (flagged as recent duplicate).`
         : result.status === 'pending'
-          ? `Logged Route ${localRecord.route} (queued for moderation).`
-          : `Ghost bus logged for Route ${localRecord.route}!`;
+          ? `Logged ${title} at ${stamp} (queued for moderation).`
+          : `Ghost bus spotted — ${title} (${stamp})!`;
 
     showToast(msg, { undoLocalId: localRecord.local_id });
     refreshPublicTally();
@@ -612,7 +694,7 @@ function renderMyReports() {
       const badgeText = r.synced ? r.status || 'synced' : 'queued offline';
       return `<li class="report-item">
         <div>
-          <strong>Route ${escapeHtml(r.route)}</strong> · ${escapeHtml(r.stop_name)}
+          <strong>${escapeHtml(formatReportTitle(r))}</strong>
           <div class="muted">${escapeHtml(formatTime(r.occurred_at))} · ${escapeHtml(BEHAVIOUR_LABELS[r.behaviour] || r.behaviour)}</div>
           ${r.note ? `<div class="muted">"${escapeHtml(r.note)}"</div>` : ''}
           <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
@@ -666,10 +748,30 @@ async function refreshPublicTally() {
     $('stat-now').textContent = String(stats.by_mode?.now ?? 0);
     $('stat-later').textContent = String(stats.by_mode?.later ?? 0);
 
+    const stopsEl = $('tally-stops');
+    const stops = stats.by_stop || [];
+    if (stopsEl) {
+      if (stops.length === 0) {
+        stopsEl.innerHTML = '<li class="muted">No approved reports yet — be the first to log one!</li>';
+      } else {
+        const maxStop = Math.max(1, stops[0].count);
+        stopsEl.innerHTML = stops
+          .slice(0, 10)
+          .map(
+            (s) => `<li class="bar-item" style="grid-template-columns: 140px 1fr 44px;">
+              <span>${escapeHtml(s.stop)}</span>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.round((s.count / maxStop) * 100)}%"></div></div>
+              <span>${s.count}</span>
+            </li>`
+          )
+          .join('');
+      }
+    }
+
     const routesEl = $('tally-routes');
     const routes = stats.by_route || [];
     if (routes.length === 0) {
-      routesEl.innerHTML = '<li class="muted">No approved reports yet — be the first to log one!</li>';
+      routesEl.innerHTML = '<li class="muted">No route-tagged reports yet.</li>';
     } else {
       const maxRoute = Math.max(1, routes[0].count);
       routesEl.innerHTML = routes
@@ -706,7 +808,7 @@ async function refreshPublicTally() {
         .map(
           (r) => `<li class="report-item">
             <div>
-              <strong>Route ${escapeHtml(r.route)}</strong> · ${escapeHtml(r.stop_name)}
+              <strong>${escapeHtml(formatReportTitle(r))}</strong>
               ${r.direction ? `<span>(${escapeHtml(r.direction)})</span>` : ''}
               <div class="muted">${escapeHtml(formatTime(r.occurred_at))} · ${escapeHtml(BEHAVIOUR_LABELS[r.behaviour] || r.behaviour)}</div>
               ${r.note ? `<div class="muted">"${escapeHtml(r.note)}"</div>` : ''}
@@ -782,15 +884,52 @@ function init() {
   setupInstallBanner();
   initTurnstile();
 
+  updateLiveTimestamp();
+  setInterval(updateLiveTimestamp, 1000);
+
   if (usualJourney) {
-    setRouteValue(usualJourney.route);
+    if (usualJourney.route) setRouteValue(usualJourney.route);
     $('stop-name').value = usualJourney.stop_name;
     $('stop-id').value = usualJourney.stop_id || '';
     $('direction').value = usualJourney.direction || '';
+    $('quick-stop').value = usualJourney.stop_id || usualJourney.stop_name;
+    renderQuickStopHint($('quick-stop').value);
   }
 
-  $('hero-now-btn').onclick = () => setReportMode('now', { scrollToForm: true, autoGps: true });
-  $('hero-later-btn').onclick = () => setReportMode('later', { scrollToForm: true });
+  $('quick-stop').addEventListener('input', (e) => {
+    renderQuickStopHint(e.target.value);
+  });
+
+  $('quick-gps-btn').onclick = () => requestLocation({ fillQuickInput: true });
+
+  $('quick-spot-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const resolved = resolveStopInput($('quick-stop').value);
+    if (!resolved) {
+      showToast('Enter a bus stop number (for example 2825).', { isError: true });
+      $('quick-stop').focus();
+      return;
+    }
+
+    await submitReport({
+      report_mode: 'now',
+      occurred_at: new Date().toISOString(),
+      route: '',
+      stop_id: resolved.stop_id,
+      stop_name: resolved.stop_name,
+      direction: '',
+      behaviour: 'disappeared',
+      note: '',
+      lat_coarse: $('lat-coarse').value ? Number($('lat-coarse').value) : null,
+      lon_coarse: $('lon-coarse').value ? Number($('lon-coarse').value) : null,
+      source: 'pwa'
+    });
+  });
+
+  $('hero-later-btn').onclick = () => {
+    $('extra-details').open = true;
+    setReportMode('later', { scrollToForm: true });
+  };
   $('mode-now-btn').onclick = () => setReportMode('now');
   $('mode-later-btn').onclick = () => setReportMode('later');
 
@@ -799,7 +938,7 @@ function init() {
     submitReport({
       report_mode: 'now',
       occurred_at: new Date().toISOString(),
-      route: usualJourney.route,
+      route: usualJourney.route || '',
       stop_id: usualJourney.stop_id || null,
       stop_name: usualJourney.stop_name,
       direction: usualJourney.direction || '',
@@ -809,14 +948,13 @@ function init() {
     });
   };
 
-  $('gps-btn').onclick = requestLocation;
+  $('gps-btn').onclick = () => requestLocation();
   $('undo-btn').onclick = handleUndo;
 
   $('route').addEventListener('input', (e) => renderDirectionChips(e.target.value));
   $('stop-name').addEventListener('input', (e) => {
-    const typed = e.target.value.trim().toLowerCase();
-    const exact = SEED_STOPS.find((s) => s.stop_name.toLowerCase() === typed);
-    $('stop-id').value = exact ? exact.stop_id : '';
+    const resolved = resolveStopInput(e.target.value);
+    $('stop-id').value = resolved?.stop_id || '';
   });
 
   document.querySelectorAll('[data-preset]').forEach((btn) => {
@@ -840,10 +978,11 @@ function init() {
     e.preventDefault();
     const mode = $('report-mode').value;
     const route = $('route').value.trim().toUpperCase();
-    const stop_name = $('stop-name').value.trim();
+    const resolved = resolveStopInput($('stop-name').value);
 
-    if (!route || !stop_name) {
-      showToast('Please enter both a bus route and a stop name.', { isError: true });
+    if (!resolved) {
+      showToast('Please enter a bus stop number or stop name.', { isError: true });
+      $('stop-name').focus();
       return;
     }
 
@@ -861,8 +1000,8 @@ function init() {
       report_mode: mode,
       occurred_at,
       route,
-      stop_id: $('stop-id').value || null,
-      stop_name,
+      stop_id: $('stop-id').value || resolved.stop_id || null,
+      stop_name: resolved.stop_name,
       direction: $('direction').value.trim(),
       behaviour: $('behaviour').value,
       note: $('note').value.trim(),

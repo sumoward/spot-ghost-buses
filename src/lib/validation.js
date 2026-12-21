@@ -82,16 +82,24 @@ export function sanitizeText(value, maxLen = 280) {
 export function validateReportPayload(input, now = new Date()) {
   const errors = [];
   const route = normalizeRoute(input?.route);
-  if (!route || !/^[A-Z0-9]{1,8}$/.test(route)) {
+  if (route && !/^[A-Z0-9]{1,8}$/.test(route)) {
     errors.push('Enter a valid bus route (for example 14, 39A, C1, or S6).');
   }
 
-  const stop_name = sanitizeText(input?.stop_name ?? input?.stop, 120);
-  if (!stop_name || stop_name.length < 2) {
-    errors.push('Enter a bus stop name or stop number.');
+  let stop_id = sanitizeText(input?.stop_id, 24) || null;
+  let stop_name = sanitizeText(input?.stop_name ?? input?.stop, 120);
+  if (!stop_name && stop_id) {
+    stop_name = `Stop ${stop_id}`;
+  }
+  const numericStopMatch = stop_name.match(/^(?:stop\s*#?\s*)?(\d{1,6})$/i);
+  if (numericStopMatch) {
+    if (!stop_id) stop_id = numericStopMatch[1];
+    stop_name = `Stop ${numericStopMatch[1]}`;
+  }
+  if (!stop_name || (!numericStopMatch && stop_name.length < 2)) {
+    errors.push('Enter a bus stop number or stop name.');
   }
 
-  const stop_id = sanitizeText(input?.stop_id, 24) || null;
   const direction = sanitizeText(input?.direction, 80);
 
   const behaviour = normalizeBehaviour(input?.behaviour || 'disappeared');

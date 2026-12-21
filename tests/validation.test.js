@@ -51,6 +51,22 @@ describe('validation & helpers', () => {
     expect(res.value.occurred_at).toBe('2026-12-21T08:15:00.000Z');
   });
 
+  it('accepts a stop-number-only quick sighting without a route and stamps current time', () => {
+    const now = new Date('2026-12-21T17:45:00Z');
+    const res = validateReportPayload(
+      {
+        stop_name: '2825'
+      },
+      now
+    );
+    expect(res.ok).toBe(true);
+    expect(res.value.route).toBe('');
+    expect(res.value.stop_id).toBe('2825');
+    expect(res.value.stop_name).toBe('Stop 2825');
+    expect(res.value.occurred_at).toBe('2026-12-21T17:45:00.000Z');
+    expect(res.value.behaviour).toBe('disappeared');
+  });
+
   it('rejects future timestamps and coordinates outside Greater Dublin', () => {
     const now = new Date('2026-12-21T12:00:00Z');
     const future = validateReportPayload(
