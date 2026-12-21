@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spot-ghost-buses-v20';
+const CACHE_NAME = 'spot-ghost-buses-v21';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -44,18 +44,38 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Cache-first for heavy static image/icon assets
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(request, { ignoreSearch: true }).then(
+        (cached) =>
+          cached ||
+          fetch(request).then((res) => {
+            if (res && res.status === 200 && url.origin === self.location.origin) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return res;
+          })
+      )
+    );
+    return;
+  }
+
+  // Network-first for HTML/CSS/JS so deploys take effect immediately while staying offline-capable
   event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((res) => {
-          if (res && res.status === 200 && url.origin === self.location.origin) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return res;
-        })
-        .catch(() => cached || (request.mode === 'navigate' ? caches.match('/index.html') : undefined));
-      return cached || networkFetch;
-    })
+    fetch(request)
+      .then((res) => {
+        if (res && res.status === 200 && url.origin === self.location.origin) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return res;
+      })
+      .catch(() =>
+        caches
+          .match(request, { ignoreSearch: true })
+          .then((cached) => cached || (request.mode === 'navigate' ? caches.match('/index.html') : undefined))
+      )
   );
 });

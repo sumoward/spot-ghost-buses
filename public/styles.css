@@ -985,61 +985,47 @@ a:focus-visible {
 }
 
 /* Desktop / Tablet responsive layout (>= 768px):
-   Keep full-bleed portrait hero on mobile, and prevent 9:16 artwork zoom/crop on wide screens */
+   Center the portrait storm app frame cleanly so the artwork is uncropped and the inputs sit in the top sky */
 @media (min-width: 768px) {
-  .hero {
+  body {
     background:
-      radial-gradient(circle at 72% 45%, rgba(45, 68, 90, 0.45), rgba(14, 22, 31, 0.94) 68%),
-      linear-gradient(135deg, #0e161f 0%, #1b2a38 55%, #223344 100%);
-    padding: 20px 32px 72px;
-    display: grid;
-    grid-template-columns: minmax(340px, 440px) minmax(280px, 380px);
-    grid-template-rows: auto 1fr;
-    column-gap: 44px;
-    row-gap: 16px;
-    justify-content: center;
-    align-content: center;
+      radial-gradient(circle at 50% 35%, rgba(45, 68, 90, 0.42), rgba(11, 18, 26, 0.96) 70%),
+      linear-gradient(135deg, #0b121a 0%, #162330 55%, #1d2e3f 100%);
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
     align-items: center;
+    justify-content: center;
+    padding: 20px;
   }
 
-  .hero-top {
-    grid-column: 1 / -1;
-    max-width: 864px;
-    margin: 0 auto;
-    align-self: start;
-  }
-
-  .hero-actions {
-    grid-column: 1;
-    grid-row: 2;
-    max-width: 440px;
-    margin: 0;
-  }
-
-  .hero::after {
-    content: '';
-    grid-column: 2;
-    grid-row: 2;
+  .hero {
     width: 100%;
-    max-width: 380px;
-    aspect-ratio: 9 / 15.5;
-    max-height: min(76vh, 640px);
+    max-width: 440px;
+    min-height: min(88svh, 820px);
+    border-radius: 26px;
+    border: 1.5px solid var(--border);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+    overflow: hidden;
+    padding: 14px 16px 68px;
+    background:
+      linear-gradient(180deg, rgba(11, 18, 26, 0.24) 0%, rgba(11, 18, 26, 0.04) 55%, rgba(11, 18, 26, 0.3) 100%),
+      url('/assets/stencil-storm.jpg') center bottom / cover no-repeat;
+  }
+
+  .bottom-left-bar {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+  }
+
+  .sheet {
+    width: 100%;
+    max-width: 760px;
+    min-height: min(88svh, 820px);
     border-radius: 22px;
     border: 1.5px solid var(--border);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-    background:
-      linear-gradient(180deg, rgba(11, 18, 26, 0.14) 0%, rgba(11, 18, 26, 0.02) 55%, rgba(11, 18, 26, 0.25) 100%),
-      url('/assets/stencil-storm.jpg') center bottom / cover no-repeat;
-    justify-self: center;
-  }
-
-  .lightning-layer {
-    z-index: 6;
-  }
-
-  .lightning-bolt {
-    left: 54%;
-    width: 260px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
   }
 }
 
