@@ -52,4 +52,21 @@ describe('IndexedDB outbox', () => {
     const outbox = createOutbox({ indexedDB: undefined });
     await expect(outbox.put(record('a'))).rejects.toThrow();
   });
+
+  it('does not resurrect a removed report from a stale legacy snapshot', async () => {
+    const oldReport = record('legacy');
+    const differentReport = record('new');
+    let legacy = { reports: [oldReport] };
+    const options = {
+      indexedDB: new IDBFactory(),
+      readLegacy: () => legacy,
+      clearLegacy: () => { legacy = {}; },
+      newId: () => 'device'
+    };
+    const first = createOutbox(options);
+    expect(await first.list()).toEqual([oldReport]);
+    await first.change(oldReport.local_id, () => null);
+    legacy = { reports: [oldReport, differentReport] };
+    expect(await createOutbox(options).list()).toEqual([differentReport]);
+  });
 });

@@ -37,9 +37,14 @@ export function createOutbox({ indexedDB, readLegacy, clearLegacy, newId }) {
     if (Array.isArray(legacy?.reports)) {
       const reports = tx.objectStore('reports');
       for (const record of legacy.reports) {
-        if (typeof record?.local_id !== 'string' || (await requestResult(reports.getKey(record.local_id))) !== undefined) continue;
-        const { lat_coarse, lon_coarse, ...safe } = record;
-        reports.add(safe);
+        if (typeof record?.local_id !== 'string') continue;
+        const migratedKey = `legacy-report:${record.local_id}`;
+        if (await requestResult(settings.get(migratedKey))) continue;
+        if ((await requestResult(reports.getKey(record.local_id))) === undefined) {
+          const { lat_coarse, lon_coarse, ...safe } = record;
+          reports.add(safe);
+        }
+        settings.put(true, migratedKey);
       }
     }
     await done;
