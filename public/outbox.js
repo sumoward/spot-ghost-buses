@@ -25,24 +25,27 @@ export function createOutbox({ indexedDB, readLegacy, clearLegacy, newId }) {
     const tx = db.transaction(['reports', 'settings'], 'readwrite');
     const done = transactionDone(tx);
     const settings = tx.objectStore('settings');
-    let deviceToken = await requestResult(settings.get('deviceToken'));
-    if (!deviceToken) {
-      let legacy = {};
-      try {
-        legacy = readLegacy();
-      } catch {
-        // IndexedDB can still work when legacy storage is unavailable.
-      }
-      deviceToken = legacy.deviceToken || newId();
-      settings.put(deviceToken, 'deviceToken');
-      for (const record of legacy.reports || []) {
-        if (typeof record?.local_id !== 'string') continue;
+    let legacy;
+    try {
+      legacy = readLegacy?.();
+    } catch {
+      // IndexedDB can still work when legacy storage is unavailable.
+    }
+    const storedToken = await requestResult(settings.get('deviceToken'));
+    const deviceToken = storedToken || legacy?.deviceToken || newId();
+    if (!storedToken) settings.put(deviceToken, 'deviceToken');
+    if (Array.isArray(legacy?.reports)) {
+      const reports = tx.objectStore('reports');
+      for (const record of legacy.reports) {
+        if (typeof record?.local_id !== 'string' || (await requestResult(reports.getKey(record.local_id))) !== undefined) continue;
         const { lat_coarse, lon_coarse, ...safe } = record;
-        tx.objectStore('reports').put(safe);
+        reports.add(safe);
       }
     }
     await done;
-    try { clearLegacy?.(); } catch {}
+    if (legacy) {
+      try { clearLegacy?.(legacy); } catch {}
+    }
     return { db, deviceToken };
   }
 

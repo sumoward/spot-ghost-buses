@@ -69,13 +69,18 @@ function saveJson(key, val) {
 const outbox = createOutbox({
   indexedDB: window.indexedDB,
   newId: () => crypto.randomUUID(),
-  readLegacy: () => ({
-    deviceToken: localStorage.getItem('sgb_device_token'),
-    reports: loadJson('sgb_my_reports', [])
-  }),
-  clearLegacy: () => {
+  readLegacy: () => {
+    const rawReports = localStorage.getItem('sgb_my_reports');
+    return {
+      rawReports,
+      deviceToken: localStorage.getItem('sgb_device_token'),
+      reports: rawReports ? JSON.parse(rawReports) : []
+    };
+  },
+  clearLegacy: ({ rawReports, deviceToken }) => {
+    if (localStorage.getItem('sgb_my_reports') !== rawReports) return;
     localStorage.removeItem('sgb_my_reports');
-    localStorage.removeItem('sgb_device_token');
+    if (localStorage.getItem('sgb_device_token') === deviceToken) localStorage.removeItem('sgb_device_token');
   }
 });
 const reportChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sgb-reports') : null;
