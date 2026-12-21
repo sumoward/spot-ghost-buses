@@ -1,0 +1,649 @@
+import {
+  DUBLIN_ROUTES,
+  DUBLIN_STOPS,
+  FEED_VERSION,
+  findNearbyStops,
+  searchStops
+} from './lib/dublin-data.js';
+import {
+  BEHAVIOURS,
+  buildDedupeKey,
+  getDublinHourAndDay,
+  needsManualModeration,
+  parseAgentLine,
+  reportsToCsv,
+  sha256Hex,
+  validateReportPayload
+} from './lib/validation.js';
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'DENY'
+};
+
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...SECURITY_HEADERS,
+      ...extraHeaders
+    }
+  });
+}
+
+function getClientIp(request) {
+  return (
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    '127.0.0.1'
+  );
+}
+
+async function verifyTurnstile(token, ip, env) {
+  if (!env?.TURNSTILE_SECRET_KEY) {
+    return { ok: true, skipped: true };
+  }
+  if (!token) {
+    return { ok: false, error: 'Please complete the bot check and try again.' };
+  }
+  const form = new URLSearchParams({
+    secret: env.TURNSTILE_SECRET_KEY,
+    response: token,
+    remoteip: ip
+  });
+  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+    method: 'POST',
+    body: form
+  });
+  const data = await res.json();
+  if (!data.success) {
+    return { ok: false, error: 'Bot check failed. Please retry.' };
+  }
+  return { ok: true };
+}
+
+function isAdminAuthorized(request, env) {
+  const cfEmail = request.headers.get('Cf-Access-Authenticated-User-Email');
+  if (cfEmail) {
+    return { ok: true, actor: cfEmail };
+  }
+  if (env?.ADMIN_TOKEN) {
+    const auth = request.headers.get('Authorization') || '';
+    if (auth === `Bearer ${env.ADMIN_TOKEN}`) {
+      return { ok: true, actor: 'admin-token' };
+    }
+  }
+  return { ok: false, actor: null };
+}
+
+async function getStopsCatalog(env) {
+  if (env?.DB) {
+    try {
+      const { results } = await env.DB.prepare(
+        'SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint FROM stops LIMIT 2000'
+      ).all();
+      if (results && results.length > 0) {
+        return results.map((s) => ({
+          ...s,
+          routes: s.routes_hint ? s.routes_hint.split(',').filter(Boolean) : []
+        }));
+      }
+    } catch {
+      // Fallback to built-in seed catalog if table not populated
+    }
+  }
+  return DUBLIN_STOPS;
+}
+
+async function handleCreateReport(request, env, rawPayload) {
+  if (String(env?.SUBMISSIONS_PAUSED || 'false').toLowerCase() === 'true') {
+    return json(
+      { ok: false, error: 'Submissions are temporarily paused while maintenance is underway.' },
+      503
+    );
+  }
+
+  if (!env?.DB) {
+    return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+  }
+
+  const now = new Date();
+  const validation = validateReportPayload(rawPayload, now);
+  if (!validation.ok) {
+    return json({ ok: false, error: validation.errors[0], errors: validation.errors }, 400);
+  }
+
+  const ip = getClientIp(request);
+  const turnstile = await verifyTurnstile(rawPayload?.turnstile_token, ip, env);
+  if (!turnstile.ok) {
+    return json({ ok: false, error: turnstile.error }, 403);
+  }
+
+  const salt = env?.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
+  const ip_hash = await sha256Hex(`${salt}:${ip}`);
+  const deviceToken = String(rawPayload?.device_token || request.headers.get('X-Device-Token') || '').trim();
+  const device_token_hash = deviceToken
+    ? await sha256Hex(`${salt}:device:${deviceToken}`)
+    : ip_hash;
+
+  // Rate limiting per IP hash per rolling hour
+  const maxPerHour = Math.max(1, Number(env?.RATE_LIMIT_PER_HOUR || 20));
+  const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
+  const rateRow = await env.DB.prepare(
+    'SELECT COUNT(*) AS cnt FROM reports WHERE ip_hash = ? AND created_at >= ?'
+  )
+    .bind(ip_hash, oneHourAgo)
+    .first();
+
+  if (Number(rateRow?.cnt || 0) >= maxPerHour) {
+    return json(
+      { ok: false, error: 'Too many reports from this connection recently. Please wait a bit before submitting again.' },
+      429
+    );
+  }
+
+  const report = validation.value;
+  const dedupe_key = buildDedupeKey({
+    route: report.route,
+    stop_name: report.stop_name,
+    behaviour: report.behaviour,
+    device_token_hash,
+    ip_hash
+  });
+
+  // Dedupe window check (flag as duplicate instead of silently dropping)
+  const dedupeMins = Math.max(1, Number(env?.DEDUPE_WINDOW_MINUTES || 15));
+  const dedupeSince = new Date(now.getTime() - dedupeMins * 60 * 1000).toISOString();
+  const existingDup = await env.DB.prepare(
+    "SELECT id FROM reports WHERE dedupe_key = ? AND created_at >= ? AND status != 'withdrawn' LIMIT 1"
+  )
+    .bind(dedupe_key, dedupeSince)
+    .first();
+
+  const modCheck = needsManualModeration(report);
+  const autoApprove = String(env?.AUTO_APPROVE ?? 'true').toLowerCase() === 'true';
+
+  let status = 'pending';
+  let modAction = 'auto_flag';
+  let modReason = '';
+
+  if (existingDup) {
+    status = 'duplicate';
+    modAction = 'duplicate';
+    modReason = `duplicate_of:${existingDup.id}`;
+  } else if (modCheck.flagged) {
+    status = 'pending';
+    modAction = 'auto_flag';
+    modReason = modCheck.reason;
+  } else if (autoApprove) {
+    status = 'approved';
+    modAction = 'auto_approve';
+    modReason = 'clean_report';
+  } else {
+    status = 'pending';
+    modAction = 'auto_flag';
+    modReason = 'manual_moderation_enabled';
+  }
+
+  const id = crypto.randomUUID();
+  const created_at = now.toISOString();
+
+  await env.DB.prepare(
+    `INSERT INTO reports (
+      id, created_at, occurred_at, report_mode, route, stop_id, stop_name,
+      direction, behaviour, note, lat_coarse, lon_coarse, source, status,
+      dedupe_key, ip_hash, device_token_hash
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      id,
+      created_at,
+      report.occurred_at,
+      report.report_mode,
+      report.route,
+      report.stop_id,
+      report.stop_name,
+      report.direction,
+      report.behaviour,
+      report.note,
+      report.lat_coarse,
+      report.lon_coarse,
+      report.source,
+      status,
+      dedupe_key,
+      ip_hash,
+      device_token_hash
+    )
+    .run();
+
+  await env.DB.prepare(
+    'INSERT INTO moderation_log (report_id, action, actor, reason, created_at) VALUES (?, ?, ?, ?, ?)'
+  )
+    .bind(id, modAction, 'system', modReason, created_at)
+    .run();
+
+  return json(
+    {
+      ok: true,
+      id,
+      status,
+      duplicate: status === 'duplicate',
+      created_at,
+      report: {
+        id,
+        created_at,
+        ...report,
+        status
+      }
+    },
+    201
+  );
+}
+
+async function handleWithdrawReport(request, env, id) {
+  if (!env?.DB) {
+    return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+  }
+  const salt = env?.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
+  const deviceToken = String(request.headers.get('X-Device-Token') || '').trim();
+  const ip = getClientIp(request);
+  const ip_hash = await sha256Hex(`${salt}:${ip}`);
+  const device_token_hash = deviceToken
+    ? await sha256Hex(`${salt}:device:${deviceToken}`)
+    : ip_hash;
+
+  const row = await env.DB.prepare(
+    'SELECT id, created_at, device_token_hash, ip_hash, status FROM reports WHERE id = ?'
+  )
+    .bind(id)
+    .first();
+
+  if (!row) {
+    return json({ ok: false, error: 'Report not found.' }, 404);
+  }
+  if (row.device_token_hash !== device_token_hash && row.ip_hash !== ip_hash) {
+    return json({ ok: false, error: 'Only the device that submitted this report can undo it.' }, 403);
+  }
+
+  const ageMs = Date.now() - new Date(row.created_at).getTime();
+  if (ageMs > 5 * 60 * 1000) {
+    return json({ ok: false, error: 'Undo window has expired.' }, 409);
+  }
+
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare("UPDATE reports SET status = 'withdrawn' WHERE id = ?").bind(id).run();
+  await env.DB.prepare(
+    "INSERT INTO moderation_log (report_id, action, actor, reason, created_at) VALUES (?, 'withdraw', 'submitter', 'undo', ?)"
+  )
+    .bind(id, nowIso)
+    .run();
+
+  return json({ ok: true, id, status: 'withdrawn' });
+}
+
+async function queryApprovedReports(env, url, defaultLimit = 50, maxLimit = 500) {
+  const route = url.searchParams.get('route')?.trim().toUpperCase() || '';
+  const behaviour = url.searchParams.get('behaviour')?.trim().toLowerCase() || '';
+  const from = url.searchParams.get('from')?.trim() || '';
+  const to = url.searchParams.get('to')?.trim() || '';
+  const limit = Math.min(maxLimit, Math.max(1, Number(url.searchParams.get('limit') || defaultLimit)));
+  const offset = Math.max(0, Number(url.searchParams.get('offset') || 0));
+
+  const clauses = ["status = 'approved'"];
+  const binds = [];
+
+  if (route) {
+    clauses.push('route = ?');
+    binds.push(route);
+  }
+  if (behaviour && BEHAVIOURS[behaviour]) {
+    clauses.push('behaviour = ?');
+    binds.push(behaviour);
+  }
+  if (from) {
+    clauses.push('occurred_at >= ?');
+    binds.push(from);
+  }
+  if (to) {
+    clauses.push('occurred_at <= ?');
+    binds.push(to);
+  }
+
+  const where = clauses.join(' AND ');
+  const sql = `SELECT id, occurred_at, created_at, report_mode, route, stop_id, stop_name,
+      direction, behaviour, note, lat_coarse, lon_coarse, source
+    FROM reports
+    WHERE ${where}
+    ORDER BY occurred_at DESC
+    LIMIT ? OFFSET ?`;
+
+  const { results } = await env.DB.prepare(sql)
+    .bind(...binds, limit, offset)
+    .all();
+
+  const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM reports WHERE ${where}`)
+    .bind(...binds)
+    .first();
+
+  return {
+    reports: results || [],
+    total: Number(countRow?.total || 0),
+    limit,
+    offset
+  };
+}
+
+async function handleStats(env) {
+  if (!env?.DB) {
+    return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+  }
+
+  const { results } = await env.DB.prepare(
+    "SELECT route, behaviour, report_mode, occurred_at FROM reports WHERE status = 'approved' ORDER BY occurred_at DESC LIMIT 10000"
+  ).all();
+
+  const rows = results || [];
+  const byRoute = {};
+  const byBehaviour = {};
+  const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 }));
+  const byDay = {};
+  const byMode = { now: 0, later: 0 };
+
+  for (const row of rows) {
+    byRoute[row.route] = (byRoute[row.route] || 0) + 1;
+    byBehaviour[row.behaviour] = (byBehaviour[row.behaviour] || 0) + 1;
+    if (row.report_mode === 'later') byMode.later += 1;
+    else byMode.now += 1;
+
+    const { hour, day } = getDublinHourAndDay(row.occurred_at);
+    if (hour >= 0 && hour < 24) byHour[hour].count += 1;
+    byDay[day] = (byDay[day] || 0) + 1;
+  }
+
+  const topRoutes = Object.entries(byRoute)
+    .map(([route, count]) => ({ route, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 20);
+
+  const behaviours = Object.entries(BEHAVIOURS).map(([key, label]) => ({
+    key,
+    label,
+    count: byBehaviour[key] || 0
+  }));
+
+  const days = Object.entries(byDay)
+    .map(([day, count]) => ({ day, count }))
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .slice(-30);
+
+  return json({
+    ok: true,
+    label: 'Community ghost-bus reports (not official NTA cancellation figures)',
+    total_approved_reports: rows.length,
+    by_mode: byMode,
+    by_route: topRoutes,
+    by_behaviour: behaviours,
+    by_hour_dublin: byHour,
+    by_day: days
+  });
+}
+
+async function handleAdminList(request, env, url) {
+  const auth = isAdminAuthorized(request, env);
+  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+
+  const status = url.searchParams.get('status') || 'pending';
+  const allowed = ['pending', 'approved', 'rejected', 'duplicate', 'withdrawn'];
+  if (!allowed.includes(status)) {
+    return json({ ok: false, error: 'Invalid status filter.' }, 400);
+  }
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, created_at, occurred_at, report_mode, route, stop_id, stop_name,
+      direction, behaviour, note, lat_coarse, lon_coarse, source, status
+     FROM reports WHERE status = ? ORDER BY created_at DESC LIMIT 100`
+  )
+    .bind(status)
+    .all();
+
+  return json({ ok: true, status, reports: results || [] });
+}
+
+async function handleAdminModerate(request, env, id) {
+  const auth = isAdminAuthorized(request, env);
+  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+
+  const body = await request.json().catch(() => ({}));
+  const actionMap = {
+    approve: 'approved',
+    reject: 'rejected',
+    duplicate: 'duplicate'
+  };
+  const nextStatus = actionMap[body?.action];
+  if (!nextStatus) {
+    return json({ ok: false, error: 'action must be approve, reject, or duplicate.' }, 400);
+  }
+
+  const reason = String(body?.reason || '').slice(0, 200);
+  const nowIso = new Date().toISOString();
+
+  const updated = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?')
+    .bind(nextStatus, id)
+    .run();
+
+  if (!updated?.meta?.changes) {
+    return json({ ok: false, error: 'Report not found.' }, 404);
+  }
+
+  await env.DB.prepare(
+    'INSERT INTO moderation_log (report_id, action, actor, reason, created_at) VALUES (?, ?, ?, ?, ?)'
+  )
+    .bind(id, body.action, auth.actor, reason, nowIso)
+    .run();
+
+  return json({ ok: true, id, status: nextStatus });
+}
+
+function buildLlmsTxt(origin) {
+  return [
+    '# Spot Ghost Buses — AI Agent Instructions',
+    '',
+    'Spot Ghost Buses collects community reports of Dublin "ghost buses" (buses shown on TFI Live or stop displays that vanish or never arrive).',
+    'Public counts are community reports, never official NTA cancellation statistics.',
+    '',
+    '## Submit a report via API',
+    `POST ${origin}/api/agent`,
+    'Content-Type: text/plain',
+    '',
+    'One-line format:',
+    'GHOST route=14 stop="Ballinteer (Broadford Rd)" behaviour=disappeared direction="Northbound" time=2026-12-21T08:15:00Z note="Counted down to 1 min then vanished"',
+    '',
+    'Allowed behaviour values: disappeared | shown_never_came | never_came | drove_past_full',
+    'Omit time= for a live "now" report; include ISO-8601 time= for an earlier incident.',
+    '',
+    '## Query public open data',
+    `- GET ${origin}/api/stats`,
+    `- GET ${origin}/api/reports?route=14&limit=50`,
+    `- GET ${origin}/api/export.csv`,
+    `- GET ${origin}/api/export.json`,
+    `- GET ${origin}/api/stops/nearby?lat=53.2782&lon=-6.2564`,
+    '',
+    '## Evidence archive',
+    'FOI source records: https://github.com/sumoward/dublin-ghost-buses',
+    'App source code: https://github.com/sumoward/spot-ghost-buses'
+  ].join('\n');
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    if (pathname === '/llms.txt' && request.method === 'GET') {
+      return new Response(buildLlmsTxt(url.origin), {
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS }
+      });
+    }
+
+    if (pathname === '/api/health' && request.method === 'GET') {
+      let dbOk = false;
+      if (env?.DB) {
+        try {
+          await env.DB.prepare('SELECT 1 AS ok').first();
+          dbOk = true;
+        } catch {
+          dbOk = false;
+        }
+      }
+      return json({
+        ok: true,
+        service: 'spot-ghost-buses',
+        db_ok: dbOk,
+        submissions_paused: String(env?.SUBMISSIONS_PAUSED || 'false').toLowerCase() === 'true',
+        auto_approve: String(env?.AUTO_APPROVE ?? 'true').toLowerCase() === 'true',
+        turnstile_site_key: env?.TURNSTILE_SITE_KEY || '',
+        feed_version: FEED_VERSION
+      });
+    }
+
+    if (pathname === '/api/routes' && request.method === 'GET') {
+      return json({ ok: true, feed_version: FEED_VERSION, routes: DUBLIN_ROUTES });
+    }
+
+    if (pathname === '/api/stops/nearby' && request.method === 'GET') {
+      const lat = Number(url.searchParams.get('lat'));
+      const lon = Number(url.searchParams.get('lon'));
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+        return json({ ok: false, error: 'Provide valid lat and lon query parameters.' }, 400);
+      }
+      const catalog = await getStopsCatalog(env);
+      const stops = findNearbyStops(lat, lon, catalog, 5, 5000);
+      return json({ ok: true, stops });
+    }
+
+    if (pathname === '/api/stops/search' && request.method === 'GET') {
+      const q = url.searchParams.get('q') || '';
+      const catalog = await getStopsCatalog(env);
+      const stops = searchStops(q, catalog, 10);
+      return json({ ok: true, stops });
+    }
+
+    if (pathname === '/api/reports' && request.method === 'POST') {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== 'object') {
+        return json({ ok: false, error: 'Invalid JSON body.' }, 400);
+      }
+      return handleCreateReport(request, env, body);
+    }
+
+    if (pathname === '/api/reports' && request.method === 'GET') {
+      if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+      const data = await queryApprovedReports(env, url, 50, 200);
+      return json({
+        ok: true,
+        label: 'Community ghost-bus reports (not official NTA cancellation figures)',
+        ...data
+      });
+    }
+
+    const reportDeleteMatch = pathname.match(/^\/api\/reports\/([a-f0-9-]{8,64})$/i);
+    if (reportDeleteMatch && request.method === 'DELETE') {
+      return handleWithdrawReport(request, env, reportDeleteMatch[1]);
+    }
+
+    if (pathname === '/api/agent' && request.method === 'POST') {
+      const contentType = request.headers.get('Content-Type') || '';
+      let rawText = '';
+      let turnstile_token = '';
+      let device_token = '';
+      let source = 'agent';
+
+      if (contentType.includes('application/json')) {
+        const body = await request.json().catch(() => ({}));
+        rawText = body?.text || body?.line || '';
+        turnstile_token = body?.turnstile_token || '';
+        device_token = body?.device_token || '';
+        if (body?.source === 'paste') source = 'paste';
+      } else {
+        rawText = await request.text();
+      }
+
+      const parsed = parseAgentLine(rawText);
+      if (!parsed.ok) {
+        return json({ ok: false, error: parsed.error }, 400);
+      }
+      return handleCreateReport(request, env, {
+        ...parsed.payload,
+        source,
+        turnstile_token,
+        device_token
+      });
+    }
+
+    if (pathname === '/api/stats' && request.method === 'GET') {
+      return handleStats(env);
+    }
+
+    if (pathname === '/api/export.json' && request.method === 'GET') {
+      if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+      const data = await queryApprovedReports(env, url, 500, 5000);
+      return json(
+        {
+          exported_at: new Date().toISOString(),
+          licence: 'CC BY 4.0',
+          label: 'Community ghost-bus reports (not official NTA cancellation figures)',
+          ...data
+        },
+        200,
+        { 'Content-Disposition': 'attachment; filename="spot-ghost-buses-reports.json"' }
+      );
+    }
+
+    if (pathname === '/api/export.csv' && request.method === 'GET') {
+      if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+      const data = await queryApprovedReports(env, url, 500, 5000);
+      const csv = reportsToCsv(data.reports);
+      return new Response(csv, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="spot-ghost-buses-reports.csv"',
+          ...SECURITY_HEADERS
+        }
+      });
+    }
+
+    if (pathname === '/api/admin/reports' && request.method === 'GET') {
+      return handleAdminList(request, env, url);
+    }
+
+    const adminModerateMatch = pathname.match(/^\/api\/admin\/reports\/([a-f0-9-]{8,64})\/moderate$/i);
+    if (adminModerateMatch && request.method === 'POST') {
+      return handleAdminModerate(request, env, adminModerateMatch[1]);
+    }
+
+    if (pathname.startsWith('/api/')) {
+      return json({ ok: false, error: 'Not found.' }, 404);
+    }
+
+    // Serve static PWA assets
+    if (env?.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+
+    return new Response('Not found', { status: 404 });
+  },
+
+  async scheduled(_event, env) {
+    if (!env?.DB) return;
+    const days = Math.max(7, Number(env?.PENDING_RETENTION_DAYS || 90));
+    const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    await env.DB.prepare(
+      "DELETE FROM reports WHERE status IN ('pending', 'rejected', 'duplicate', 'withdrawn') AND created_at < ?"
+    )
+      .bind(cutoff)
+      .run();
+  }
+};

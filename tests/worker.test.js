@@ -1,0 +1,342 @@
+import { describe, expect, it } from 'vitest';
+import worker from '../src/worker.js';
+
+/**
+ * Lightweight in-memory D1 mock supporting the SQL queries used by src/worker.js.
+ */
+function createMockDb() {
+  const reports = [];
+  const moderationLog = [];
+
+  function prepare(sql) {
+    return {
+      _binds: [],
+      bind(...args) {
+        this._binds = args;
+        return this;
+      },
+      async first() {
+        const res = await this.all();
+        return res.results[0] ?? null;
+      },
+      async all() {
+        const q = sql.replace(/\s+/g, ' ').trim();
+
+        if (q === 'SELECT 1 AS ok') {
+          return { results: [{ ok: 1 }] };
+        }
+        if (q.startsWith('SELECT stop_id, stop_code')) {
+          return { results: [] };
+        }
+        if (q.startsWith('SELECT COUNT(*) AS cnt FROM reports WHERE ip_hash = ? AND created_at >= ?')) {
+          const [ipHash, since] = this._binds;
+          const cnt = reports.filter((r) => r.ip_hash === ipHash && r.created_at >= since).length;
+          return { results: [{ cnt }] };
+        }
+        if (q.startsWith("SELECT id FROM reports WHERE dedupe_key = ? AND created_at >= ? AND status != 'withdrawn'")) {
+          const [key, since] = this._binds;
+          const hit = reports.find((r) => r.dedupe_key === key && r.created_at >= since && r.status !== 'withdrawn');
+          return { results: hit ? [{ id: hit.id }] : [] };
+        }
+        if (q.startsWith('SELECT id, created_at, device_token_hash, ip_hash, status FROM reports WHERE id = ?')) {
+          const [id] = this._binds;
+          const hit = reports.find((r) => r.id === id);
+          return { results: hit ? [hit] : [] };
+        }
+        if (q.startsWith("SELECT route, behaviour, report_mode, occurred_at FROM reports WHERE status = 'approved'")) {
+          return {
+            results: reports
+              .filter((r) => r.status === 'approved')
+              .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+          };
+        }
+        if (q.includes('FROM reports WHERE status = ? ORDER BY created_at DESC')) {
+          const [status] = this._binds;
+          return {
+            results: reports
+              .filter((r) => r.status === status)
+              .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          };
+        }
+        if (q.startsWith('SELECT COUNT(*) AS total FROM reports WHERE')) {
+          const filtered = filterApproved(q, this._binds, reports);
+          return { results: [{ total: filtered.length }] };
+        }
+        if (q.startsWith('SELECT id, occurred_at, created_at, report_mode, route')) {
+          const limit = this._binds[this._binds.length - 2];
+          const offset = this._binds[this._binds.length - 1];
+          const filterBinds = this._binds.slice(0, -2);
+          const filtered = filterApproved(q, filterBinds, reports).sort((a, b) =>
+            b.occurred_at.localeCompare(a.occurred_at)
+          );
+          return { results: filtered.slice(offset, offset + limit) };
+        }
+
+        throw new Error(`Unhandled mock query: ${q}`);
+      },
+      async run() {
+        const q = sql.replace(/\s+/g, ' ').trim();
+        if (q.startsWith('INSERT INTO reports')) {
+          const [
+            id,
+            created_at,
+            occurred_at,
+            report_mode,
+            route,
+            stop_id,
+            stop_name,
+            direction,
+            behaviour,
+            note,
+            lat_coarse,
+            lon_coarse,
+            source,
+            status,
+            dedupe_key,
+            ip_hash,
+            device_token_hash
+          ] = this._binds;
+          reports.push({
+            id,
+            created_at,
+            occurred_at,
+            report_mode,
+            route,
+            stop_id,
+            stop_name,
+            direction,
+            behaviour,
+            note,
+            lat_coarse,
+            lon_coarse,
+            source,
+            status,
+            dedupe_key,
+            ip_hash,
+            device_token_hash
+          });
+          return { meta: { changes: 1 } };
+        }
+        if (q.startsWith('INSERT INTO moderation_log')) {
+          moderationLog.push(this._binds);
+          return { meta: { changes: 1 } };
+        }
+        if (q.startsWith("UPDATE reports SET status = 'withdrawn' WHERE id = ?")) {
+          const [id] = this._binds;
+          const hit = reports.find((r) => r.id === id);
+          if (!hit) return { meta: { changes: 0 } };
+          hit.status = 'withdrawn';
+          return { meta: { changes: 1 } };
+        }
+        if (q.startsWith('UPDATE reports SET status = ? WHERE id = ?')) {
+          const [status, id] = this._binds;
+          const hit = reports.find((r) => r.id === id);
+          if (!hit) return { meta: { changes: 0 } };
+          hit.status = status;
+          return { meta: { changes: 1 } };
+        }
+        if (q.startsWith('DELETE FROM reports WHERE status IN')) {
+          const [cutoff] = this._binds;
+          let removed = 0;
+          for (let i = reports.length - 1; i >= 0; i--) {
+            if (reports[i].status !== 'approved' && reports[i].created_at < cutoff) {
+              reports.splice(i, 1);
+              removed++;
+            }
+          }
+          return { meta: { changes: removed } };
+        }
+        throw new Error(`Unhandled mock run: ${q}`);
+      }
+    };
+  }
+
+  return { prepare, _reports: reports, _moderationLog: moderationLog };
+}
+
+function filterApproved(q, binds, reports) {
+  let rows = reports.filter((r) => r.status === 'approved');
+  let i = 0;
+  if (q.includes('route = ?')) {
+    const val = binds[i++];
+    rows = rows.filter((r) => r.route === val);
+  }
+  if (q.includes('behaviour = ?')) {
+    const val = binds[i++];
+    rows = rows.filter((r) => r.behaviour === val);
+  }
+  if (q.includes('occurred_at >= ?')) {
+    const val = binds[i++];
+    rows = rows.filter((r) => r.occurred_at >= val);
+  }
+  if (q.includes('occurred_at <= ?')) {
+    const val = binds[i++];
+    rows = rows.filter((r) => r.occurred_at <= val);
+  }
+  return rows;
+}
+
+function makeEnv(overrides = {}) {
+  return {
+    DB: createMockDb(),
+    AUTO_APPROVE: 'true',
+    SUBMISSIONS_PAUSED: 'false',
+    DEDUPE_WINDOW_MINUTES: '15',
+    RATE_LIMIT_PER_HOUR: '20',
+    IP_HASH_SALT: 'test-salt',
+    ADMIN_TOKEN: 'secret-admin',
+    ...overrides
+  };
+}
+
+describe('Cloudflare Worker API', () => {
+  it('returns healthy status and llms.txt', async () => {
+    const env = makeEnv();
+    const health = await worker.fetch(new Request('https://spotghostbuses.ie/api/health'), env);
+    expect(health.status).toBe(200);
+    const body = await health.json();
+    expect(body.ok).toBe(true);
+    expect(body.db_ok).toBe(true);
+
+    const llms = await worker.fetch(new Request('https://spotghostbuses.ie/llms.txt'), env);
+    expect(llms.status).toBe(200);
+    expect(await llms.text()).toContain('GHOST route=14');
+  });
+
+  it('creates report-now, flags duplicate within window, and allows undo', async () => {
+    const env = makeEnv();
+
+    const createReq = () =>
+      new Request('https://spotghostbuses.ie/api/reports', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'CF-Connecting-IP': '203.0.113.10',
+          'X-Device-Token': 'dev-1'
+        },
+        body: JSON.stringify({
+          report_mode: 'now',
+          route: '14',
+          stop_name: 'Ballinteer (Broadford Rd)',
+          behaviour: 'disappeared',
+          lat: 53.27829,
+          lon: -6.25641
+        })
+      });
+
+    const first = await worker.fetch(createReq(), env);
+    expect(first.status).toBe(201);
+    const firstJson = await first.json();
+    expect(firstJson.status).toBe('approved');
+    expect(firstJson.report.lat_coarse).toBe(53.278);
+
+    // Second identical submission from same device within 15 min is flagged duplicate (not double-counted)
+    const dup = await worker.fetch(createReq(), env);
+    expect(dup.status).toBe(201);
+    const dupJson = await dup.json();
+    expect(dupJson.status).toBe('duplicate');
+
+    const statsBeforeUndo = await (await worker.fetch(new Request('https://spotghostbuses.ie/api/stats'), env)).json();
+    expect(statsBeforeUndo.total_approved_reports).toBe(1);
+
+    // Undo withdraws the first report
+    const undo = await worker.fetch(
+      new Request(`https://spotghostbuses.ie/api/reports/${firstJson.id}`, {
+        method: 'DELETE',
+        headers: { 'X-Device-Token': 'dev-1', 'CF-Connecting-IP': '203.0.113.10' }
+      }),
+      env
+    );
+    expect(undo.status).toBe(200);
+
+    const statsAfterUndo = await (await worker.fetch(new Request('https://spotghostbuses.ie/api/stats'), env)).json();
+    expect(statsAfterUndo.total_approved_reports).toBe(0);
+  });
+
+  it('routes reports with links to manual moderation and lets admin approve', async () => {
+    const env = makeEnv();
+    const res = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          report_mode: 'later',
+          occurred_at: new Date(Date.now() - 3600_000).toISOString(),
+          route: '15',
+          stop_name: 'Rathmines',
+          behaviour: 'never_came',
+          note: 'See https://example.com'
+        })
+      }),
+      env
+    );
+    const created = await res.json();
+    expect(created.status).toBe('pending');
+
+    // Unauthenticated admin request rejected
+    const unauth = await worker.fetch(new Request('https://spotghostbuses.ie/api/admin/reports?status=pending'), env);
+    expect(unauth.status).toBe(401);
+
+    // Admin approves
+    const approve = await worker.fetch(
+      new Request(`https://spotghostbuses.ie/api/admin/reports/${created.id}/moderate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer secret-admin' },
+        body: JSON.stringify({ action: 'approve', reason: 'Verified' })
+      }),
+      env
+    );
+    expect(approve.status).toBe(200);
+
+    const csvRes = await worker.fetch(new Request('https://spotghostbuses.ie/api/export.csv'), env);
+    expect(csvRes.status).toBe(200);
+    expect(await csvRes.text()).toContain('Rathmines');
+  });
+
+  it('accepts agent one-line submissions and enforces kill-switch and rate limits', async () => {
+    const env = makeEnv({ RATE_LIMIT_PER_HOUR: '2' });
+
+    const agentRes = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain', 'CF-Connecting-IP': '198.51.100.5' },
+        body: 'GHOST route=145 stop="Heuston Station" behaviour=shown_never_came'
+      }),
+      env
+    );
+    expect(agentRes.status).toBe(201);
+
+    const second = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain', 'CF-Connecting-IP': '198.51.100.5' },
+        body: 'GHOST route=27 stop="Eden Quay" behaviour=never_came'
+      }),
+      env
+    );
+    expect(second.status).toBe(201);
+
+    // 3rd request hits rate limit of 2/hr
+    const limited = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain', 'CF-Connecting-IP': '198.51.100.5' },
+        body: 'GHOST route=16 stop="Ballinteer" behaviour=disappeared'
+      }),
+      env
+    );
+    expect(limited.status).toBe(429);
+
+    // Kill-switch pauses submissions
+    const pausedEnv = makeEnv({ SUBMISSIONS_PAUSED: 'true' });
+    const paused = await worker.fetch(
+      new Request('https://spotghostbuses.ie/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ route: '14', stop_name: 'Dundrum', behaviour: 'disappeared' })
+      }),
+      pausedEnv
+    );
+    expect(paused.status).toBe(503);
+  });
+});

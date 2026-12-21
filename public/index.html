@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spot Ghost Buses — Report Dublin Ghost Buses</title>
+  <meta name="description" content="Report Dublin ghost buses in minimal taps — live at the bus stop or later. Free, privacy-first, open community evidence.">
+  <meta name="theme-color" content="#0a7a42">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ghost Buses">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-top">
+      <span class="brand-pill">Spot Ghost Buses · Dublin</span>
+      <span class="status-pill" id="net-status" aria-live="polite">Online</span>
+    </div>
+
+    <div class="hero-actions">
+      <p class="hero-tagline">Bus vanished from TFI Live or never showed up? Log it in seconds.</p>
+      <button type="button" class="btn btn-hero-usual" id="hero-usual-btn" hidden>
+        Log usual journey NOW
+      </button>
+      <button type="button" class="btn btn-hero-now" id="hero-now-btn">
+        Report a ghost bus NOW
+      </button>
+      <button type="button" class="btn btn-hero-later" id="hero-later-btn">
+        Report one from earlier
+      </button>
+    </div>
+  </header>
+
+  <main class="sheet">
+    <div class="container">
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+        <span id="toast-msg"></span>
+        <button type="button" class="btn btn-secondary btn-small" id="undo-btn" hidden>Undo (10s)</button>
+      </div>
+
+      <div class="install-banner" id="install-banner" hidden>
+        <span id="install-text">Add Spot Ghost Buses to your phone home screen for one-tap access.</span>
+        <button type="button" class="btn btn-primary btn-small" id="install-btn">Add to phone</button>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="App sections">
+        <button type="button" class="tab-btn" role="tab" id="tab-report" aria-controls="panel-report" aria-selected="true">Report</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-tally" aria-controls="panel-tally" aria-selected="false">Public Tally</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-mine" aria-controls="panel-mine" aria-selected="false">My Reports</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-evidence" aria-controls="panel-evidence" aria-selected="false">Evidence &amp; Privacy</button>
+      </nav>
+
+      <!-- TAB 1: REPORT -->
+      <section class="tab-panel" id="panel-report" role="tabpanel" aria-labelledby="tab-report">
+        <div class="card">
+          <div class="mode-switch" role="group" aria-label="Report timing">
+            <button type="button" class="btn btn-small btn-primary" id="mode-now-btn">At the stop (Now)</button>
+            <button type="button" class="btn btn-small btn-secondary" id="mode-later-btn">Earlier incident</button>
+          </div>
+
+          <h2 id="form-heading">Report a ghost bus at your stop now</h2>
+          <p class="muted" id="form-subtext">Share approximate location to pick the nearest stop, confirm your route, and tap submit.</p>
+
+          <form id="report-form" novalidate>
+            <input type="hidden" id="report-mode" value="now">
+            <input type="hidden" id="stop-id" value="">
+            <input type="hidden" id="lat-coarse" value="">
+            <input type="hidden" id="lon-coarse" value="">
+
+            <div class="field" id="gps-block">
+              <div class="row-actions" style="margin-top:0">
+                <button type="button" class="btn btn-secondary btn-small" id="gps-btn">Use my location to find stop</button>
+                <span class="muted" id="gps-status" aria-live="polite"></span>
+              </div>
+              <div class="chip-row" id="nearby-stops"></div>
+            </div>
+
+            <div class="field" id="when-block" hidden>
+              <label for="occurred-at">When did this happen?</label>
+              <div class="chip-row" style="margin-top:0; margin-bottom:8px;">
+                <button type="button" class="chip" data-preset="30m">30 mins ago</button>
+                <button type="button" class="chip" data-preset="morning">This morning (08:15)</button>
+                <button type="button" class="chip" data-preset="yesterday">Yesterday evening (17:30)</button>
+              </div>
+              <input type="datetime-local" id="occurred-at">
+            </div>
+
+            <div class="field">
+              <label for="route">Bus route</label>
+              <input id="route" name="route" placeholder="e.g. 14, 15, 39A, C1" autocomplete="off" required>
+              <div class="chip-row" id="route-chips" aria-label="Common Dublin routes"></div>
+            </div>
+
+            <div class="field">
+              <label for="stop-name">Bus stop name or stop number</label>
+              <input id="stop-name" name="stop_name" list="stop-datalist" placeholder="e.g. Ballinteer (Broadford Rd) or 2825" autocomplete="off" required>
+              <datalist id="stop-datalist"></datalist>
+            </div>
+
+            <div class="field">
+              <label for="direction">Direction (optional)</label>
+              <input id="direction" name="direction" placeholder="e.g. Northbound (City / Beaumont)">
+              <div class="chip-row" id="direction-chips"></div>
+            </div>
+
+            <div class="field">
+              <label for="behaviour">What happened?</label>
+              <select id="behaviour" name="behaviour" required>
+                <option value="disappeared">Vanished from live display / TFI Live</option>
+                <option value="shown_never_came">Shown as due, never arrived</option>
+                <option value="never_came">Scheduled bus never showed up</option>
+                <option value="drove_past_full">Drove past full / did not stop</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="note">Short note (optional, no personal details)</label>
+              <textarea id="note" name="note" maxlength="280" placeholder="e.g. Counted down from 6 min to 1 min then disappeared."></textarea>
+            </div>
+
+            <div class="field">
+              <label style="display:flex; align-items:center; gap:8px; font-weight:700; cursor:pointer;">
+                <input type="checkbox" id="save-usual-check" style="width:20px; height:20px; min-height:20px;">
+                Save this route &amp; stop as my usual journey for 1-tap reporting
+              </label>
+            </div>
+
+            <div id="turnstile-container" class="field" hidden></div>
+
+            <button type="submit" class="btn btn-primary" id="submit-btn" style="width:100%; min-height:56px; font-size:1.1rem;">
+              Submit ghost bus report
+            </button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>My usual journey</h2>
+          <p class="muted" id="usual-summary">No usual journey saved yet. Save one to unlock the yellow 1-tap button on the home screen.</p>
+          <div class="row-actions">
+            <button type="button" class="btn btn-secondary btn-small" id="save-usual-btn">Save current form as usual</button>
+            <button type="button" class="btn btn-secondary btn-small" id="clear-usual-btn" hidden>Clear usual</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: PUBLIC TALLY -->
+      <section class="tab-panel" id="panel-tally" role="tabpanel" aria-labelledby="tab-tally" hidden>
+        <div class="card">
+          <h2>Public community tally</h2>
+          <p class="muted">
+            These figures are <strong>community-submitted ghost-bus reports</strong>, not official NTA cancellation statistics.
+          </p>
+
+          <div class="stat-grid">
+            <div class="stat-box">
+              <span class="stat-num" id="stat-total">—</span>
+              <span class="stat-label">Approved reports</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-num" id="stat-now">—</span>
+              <span class="stat-label">Reported live</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-num" id="stat-later">—</span>
+              <span class="stat-label">Reported later</span>
+            </div>
+          </div>
+
+          <div class="row-actions" style="margin-bottom:14px;">
+            <button type="button" class="btn btn-secondary btn-small" id="refresh-tally-btn">Refresh tally</button>
+            <a class="btn btn-secondary btn-small" href="/api/export.csv" download>Download CSV</a>
+            <a class="btn btn-secondary btn-small" href="/api/export.json" download>Download JSON</a>
+          </div>
+
+          <h3>Top reported routes</h3>
+          <ul class="bar-list" id="tally-routes">
+            <li class="muted">Loading public tally…</li>
+          </ul>
+
+          <h3>By behaviour</h3>
+          <ul class="bar-list" id="tally-behaviours"></ul>
+        </div>
+
+        <div class="card">
+          <h2>Recent approved reports</h2>
+          <ul class="report-list" id="public-reports">
+            <li class="muted">Loading recent reports…</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- TAB 3: MY REPORTS & OFFLINE OUTBOX -->
+      <section class="tab-panel" id="panel-mine" role="tabpanel" aria-labelledby="tab-mine" hidden>
+        <div class="card">
+          <h2>My reports on this device</h2>
+          <p class="muted">
+            Reports stay saved on your phone even if you lose signal at the bus stop. Queued reports sync automatically when you reconnect.
+          </p>
+          <div class="row-actions" style="margin-bottom:14px;">
+            <button type="button" class="btn btn-primary btn-small" id="sync-outbox-btn">Sync queued (<span id="outbox-count">0</span>)</button>
+            <button type="button" class="btn btn-secondary btn-small" id="export-my-csv-btn">Export my CSV</button>
+          </div>
+          <ul class="report-list" id="my-reports-list">
+            <li class="muted">No reports logged on this device yet.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- TAB 4: EVIDENCE, PRIVACY & AGENT FORMAT -->
+      <section class="tab-panel" id="panel-evidence" role="tabpanel" aria-labelledby="tab-evidence" hidden>
+        <div class="card">
+          <h2>Why this exists — FOI evidence archive</h2>
+          <p class="muted">
+            Verified figures from the public Freedom of Information archive at
+            <a href="https://github.com/sumoward/dublin-ghost-buses" target="_blank" rel="noopener noreferrer">github.com/sumoward/dublin-ghost-buses</a>:
+          </p>
+          <ul class="evidence-list">
+            <li><strong>6,656 "Ghost Bus / No show bus" complaints</strong> logged by the NTA contact centre (1 Mar 2025 – 23 Feb 2026; NTA record via FOI 2026-0076 Record 044, network-wide, not route-split).</li>
+            <li><strong>Route 14 cancelled 75,985 km in 2025 (6.49% actual)</strong> against a 2.0% contractual cap; 25,436 km were classed non-deductible so public reports showed 4.32% (campaign finding from NTA workbook, FOI 2026-0030 Record 1).</li>
+            <li><strong>11 quarterly RTPI street audits (2023–2025, Q2 2024 omitted):</strong> 2.45% sampled Ghost + No Show across 112 routes (sampled stops, not a census; FOI 2026-0060).</li>
+          </ul>
+          <p class="muted">
+            All FOI records and data are open under CC BY 4.0 so journalists, TDs, and commuters can check every figure directly.
+          </p>
+        </div>
+
+        <div class="card">
+          <h2>Privacy &amp; GDPR (plain English)</h2>
+          <ul class="evidence-list">
+            <li><strong>No accounts, no emails, no tracking cookies.</strong></li>
+            <li><strong>Coarse location only:</strong> if you tap "Use my location", coordinates are rounded to ~100 metres before storage. You can always type a stop without sharing GPS.</li>
+            <li><strong>Abuse prevention:</strong> IP addresses are never stored in plain text — only a salted SHA-256 hash used for rate-limiting and duplicate detection.</li>
+            <li><strong>Retention:</strong> approved community reports are published as open public evidence; unapproved/pending/rejected rows are purged automatically after 90 days.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h2>Paste or AI agent format</h2>
+          <p class="muted">
+            Submit a one-line report or point an AI assistant at <a href="/llms.txt">/llms.txt</a>:
+          </p>
+          <div class="field">
+            <label for="agent-line">One-line GHOST report</label>
+            <input id="agent-line" placeholder='GHOST route=14 stop="Ballinteer (Broadford Rd)" behaviour=disappeared'>
+          </div>
+          <button type="button" class="btn btn-secondary btn-small" id="agent-submit-btn">Submit one-line report</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
