@@ -21,15 +21,35 @@
     </div>
 
     <div class="hero-actions">
-      <p class="hero-tagline">Bus vanished from TFI Live or never showed up? Log it in seconds.</p>
+      <p class="hero-tagline">Bus vanished or never showed up? Enter the stop number and tap once.</p>
+      <form class="quick-spot" id="quick-spot-form" novalidate>
+        <div class="quick-spot-row">
+          <label for="quick-stop" class="quick-spot-label">Bus stop number</label>
+          <button type="button" class="quick-gps-link" id="quick-gps-btn">Find nearest stop</button>
+        </div>
+        <input
+          id="quick-stop"
+          name="quick_stop"
+          class="quick-stop-input"
+          inputmode="numeric"
+          list="stop-datalist"
+          placeholder="e.g. 2825"
+          autocomplete="off"
+          required
+        >
+        <div class="quick-stop-hint" id="quick-stop-hint" aria-live="polite"></div>
+        <button type="submit" class="btn btn-hero-now" id="quick-submit-btn">
+          Ghost bus spotted
+        </button>
+        <div class="quick-timestamp" id="quick-timestamp">
+          Timestamp recorded automatically on submit
+        </div>
+      </form>
       <button type="button" class="btn btn-hero-usual" id="hero-usual-btn" hidden>
-        Log usual journey NOW
-      </button>
-      <button type="button" class="btn btn-hero-now" id="hero-now-btn">
-        Report a ghost bus NOW
+        Log usual stop NOW
       </button>
       <button type="button" class="btn btn-hero-later" id="hero-later-btn">
-        Report one from earlier
+        Happened earlier or add route details
       </button>
     </div>
   </header>
@@ -62,7 +82,7 @@
           </div>
 
           <h2 id="form-heading">Report a ghost bus at your stop now</h2>
-          <p class="muted" id="form-subtext">Share approximate location to pick the nearest stop, confirm your route, and tap submit.</p>
+          <p class="muted" id="form-subtext">Enter the bus stop number and tap Ghost bus spotted — timestamp is recorded automatically. Route and extra details are optional.</p>
 
           <form id="report-form" novalidate>
             <input type="hidden" id="report-mode" value="now">
@@ -89,49 +109,53 @@
             </div>
 
             <div class="field">
-              <label for="route">Bus route</label>
-              <input id="route" name="route" placeholder="e.g. 14, 15, 39A, C1" autocomplete="off" required>
-              <div class="chip-row" id="route-chips" aria-label="Common Dublin routes"></div>
-            </div>
-
-            <div class="field">
-              <label for="stop-name">Bus stop name or stop number</label>
-              <input id="stop-name" name="stop_name" list="stop-datalist" placeholder="e.g. Ballinteer (Broadford Rd) or 2825" autocomplete="off" required>
+              <label for="stop-name">Bus stop number (or stop name)</label>
+              <input id="stop-name" name="stop_name" inputmode="numeric" list="stop-datalist" placeholder="e.g. 2825 or Ballinteer (Broadford Rd)" autocomplete="off" required>
               <datalist id="stop-datalist"></datalist>
             </div>
 
-            <div class="field">
-              <label for="direction">Direction (optional)</label>
-              <input id="direction" name="direction" placeholder="e.g. Northbound (City / Beaumont)">
-              <div class="chip-row" id="direction-chips"></div>
-            </div>
+            <details class="extra-details" id="extra-details">
+              <summary>Add route, direction, or note (optional)</summary>
 
-            <div class="field">
-              <label for="behaviour">What happened?</label>
-              <select id="behaviour" name="behaviour" required>
-                <option value="disappeared">Vanished from live display / TFI Live</option>
-                <option value="shown_never_came">Shown as due, never arrived</option>
-                <option value="never_came">Scheduled bus never showed up</option>
-                <option value="drove_past_full">Drove past full / did not stop</option>
-              </select>
-            </div>
+              <div class="field" style="margin-top:12px;">
+                <label for="route">Bus route (optional)</label>
+                <input id="route" name="route" placeholder="e.g. 14, 15, 39A, C1" autocomplete="off">
+                <div class="chip-row" id="route-chips" aria-label="Common Dublin routes"></div>
+              </div>
 
-            <div class="field">
-              <label for="note">Short note (optional, no personal details)</label>
-              <textarea id="note" name="note" maxlength="280" placeholder="e.g. Counted down from 6 min to 1 min then disappeared."></textarea>
-            </div>
+              <div class="field">
+                <label for="direction">Direction (optional)</label>
+                <input id="direction" name="direction" placeholder="e.g. Northbound (City / Beaumont)">
+                <div class="chip-row" id="direction-chips"></div>
+              </div>
 
-            <div class="field">
-              <label style="display:flex; align-items:center; gap:8px; font-weight:700; cursor:pointer;">
-                <input type="checkbox" id="save-usual-check" style="width:20px; height:20px; min-height:20px;">
-                Save this route &amp; stop as my usual journey for 1-tap reporting
-              </label>
-            </div>
+              <div class="field">
+                <label for="behaviour">What happened?</label>
+                <select id="behaviour" name="behaviour">
+                  <option value="disappeared">Vanished from live display / TFI Live</option>
+                  <option value="shown_never_came">Shown as due, never arrived</option>
+                  <option value="never_came">Scheduled bus never showed up</option>
+                  <option value="drove_past_full">Drove past full / did not stop</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="note">Short note (optional, no personal details)</label>
+                <textarea id="note" name="note" maxlength="280" placeholder="e.g. Counted down from 6 min to 1 min then disappeared."></textarea>
+              </div>
+
+              <div class="field">
+                <label style="display:flex; align-items:center; gap:8px; font-weight:700; cursor:pointer;">
+                  <input type="checkbox" id="save-usual-check" style="width:20px; height:20px; min-height:20px;">
+                  Save this stop (and route) as my usual for 1-tap reporting
+                </label>
+              </div>
+            </details>
 
             <div id="turnstile-container" class="field" hidden></div>
 
             <button type="submit" class="btn btn-primary" id="submit-btn" style="width:100%; min-height:56px; font-size:1.1rem;">
-              Submit ghost bus report
+              Ghost bus spotted
             </button>
           </form>
         </div>
@@ -174,6 +198,11 @@
             <a class="btn btn-secondary btn-small" href="/api/export.csv" download>Download CSV</a>
             <a class="btn btn-secondary btn-small" href="/api/export.json" download>Download JSON</a>
           </div>
+
+          <h3>Top reported stops</h3>
+          <ul class="bar-list" id="tally-stops">
+            <li class="muted">Loading public tally…</li>
+          </ul>
 
           <h3>Top reported routes</h3>
           <ul class="bar-list" id="tally-routes">

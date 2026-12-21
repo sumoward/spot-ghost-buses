@@ -54,7 +54,7 @@ function createMockDb() {
           const hit = reports.find((r) => r.id === id);
           return { results: hit ? [hit] : [] };
         }
-        if (q.startsWith("SELECT route, behaviour, report_mode, occurred_at FROM reports WHERE status = 'approved'")) {
+        if (q.startsWith("SELECT route, stop_id, stop_name, behaviour, report_mode, occurred_at FROM reports WHERE status = 'approved'")) {
           return {
             results: reports
               .filter((r) => r.status === 'approved')

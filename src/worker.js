@@ -394,18 +394,37 @@ async function handleStats(env) {
   }
 
   const { results } = await env.DB.prepare(
-    "SELECT route, behaviour, report_mode, occurred_at FROM reports WHERE status = 'approved' ORDER BY occurred_at DESC LIMIT 10000"
+    "SELECT route, stop_id, stop_name, behaviour, report_mode, occurred_at FROM reports WHERE status = 'approved' ORDER BY occurred_at DESC LIMIT 10000"
   ).all();
 
   const rows = results || [];
   const byRoute = {};
+  const byStop = {};
   const byBehaviour = {};
   const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 }));
   const byDay = {};
   const byMode = { now: 0, later: 0 };
 
   for (const row of rows) {
-    byRoute[row.route] = (byRoute[row.route] || 0) + 1;
+    if (row.route) {
+      byRoute[row.route] = (byRoute[row.route] || 0) + 1;
+    }
+    const stopKey = row.stop_id
+      ? `id:${String(row.stop_id).trim()}`
+      : row.stop_name
+        ? `name:${row.stop_name.trim().toLowerCase()}`
+        : '';
+    if (stopKey) {
+      const stopLabel = row.stop_id && row.stop_name && !row.stop_name.startsWith('Stop ')
+        ? `Stop ${row.stop_id} · ${row.stop_name}`
+        : row.stop_name || `Stop ${row.stop_id}`;
+      if (!byStop[stopKey]) {
+        byStop[stopKey] = { stop: stopLabel, count: 0 };
+      } else if (stopLabel.includes(' · ') && !byStop[stopKey].stop.includes(' · ')) {
+        byStop[stopKey].stop = stopLabel;
+      }
+      byStop[stopKey].count += 1;
+    }
     byBehaviour[row.behaviour] = (byBehaviour[row.behaviour] || 0) + 1;
     if (row.report_mode === 'later') byMode.later += 1;
     else byMode.now += 1;
@@ -417,6 +436,10 @@ async function handleStats(env) {
 
   const topRoutes = Object.entries(byRoute)
     .map(([route, count]) => ({ route, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 20);
+
+  const topStops = Object.values(byStop)
     .sort((a, b) => b.count - a.count)
     .slice(0, 20);
 
@@ -437,6 +460,7 @@ async function handleStats(env) {
     total_approved_reports: rows.length,
     by_mode: byMode,
     by_route: topRoutes,
+    by_stop: topStops,
     by_behaviour: behaviours,
     by_hour_dublin: byHour,
     by_day: days
