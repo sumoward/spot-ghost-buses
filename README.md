@@ -75,6 +75,8 @@ Download the official TFI `GTFS_All.zip`, unzip it, and generate a D1 seed SQL f
 
 ```bash
 node scripts/import-gtfs.mjs /path/to/gtfs-folder > gtfs_dublin_seed.sql
+# npm alias equivalent ( --silent is required, else npm's banner corrupts the SQL):
+# npm run --silent gtfs:import -- /path/to/gtfs-folder > gtfs_dublin_seed.sql
 npx wrangler d1 execute spot-ghost-buses-db --remote --file=gtfs_dublin_seed.sql --yes
 ```
 
