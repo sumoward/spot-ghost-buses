@@ -14,30 +14,48 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="hero">
+  <header class="hero" id="home-screen">
     <div class="hero-top">
-      <span class="brand-pill">Spot Ghost Buses · Dublin</span>
-      <span class="status-pill" id="net-status" aria-live="polite">Online</span>
+      <span class="brand-pill">Spot Ghost Buses</span>
+      <div class="hero-top-right">
+        <span class="status-pill" id="net-status" aria-live="polite" hidden>Offline</span>
+        <button type="button" class="menu-btn" id="menu-toggle-btn" aria-expanded="false" aria-controls="menu-sheet">Menu</button>
+      </div>
     </div>
 
     <div class="hero-actions">
-      <p class="hero-tagline">Bus vanished or never showed up? Enter the stop number and tap once.</p>
       <form class="quick-spot" id="quick-spot-form" novalidate>
-        <div class="quick-spot-row">
-          <label for="quick-stop" class="quick-spot-label">Bus stop number</label>
-          <button type="button" class="quick-gps-link" id="quick-gps-btn">Find nearest stop</button>
+        <div class="quick-field">
+          <label for="quick-route" class="quick-spot-label">Bus route</label>
+          <input
+            id="quick-route"
+            name="quick_route"
+            class="quick-stop-input"
+            placeholder="e.g. 14, 39A, C1"
+            autocomplete="off"
+            required
+          >
         </div>
-        <input
-          id="quick-stop"
-          name="quick_stop"
-          class="quick-stop-input"
-          inputmode="numeric"
-          list="stop-datalist"
-          placeholder="e.g. 2825"
-          autocomplete="off"
-          required
-        >
-        <div class="quick-stop-hint" id="quick-stop-hint" aria-live="polite"></div>
+
+        <div class="quick-field">
+          <div class="quick-spot-row">
+            <label for="quick-stop" class="quick-spot-label">Bus stop <span class="quick-optional">(optional)</span></label>
+            <button type="button" class="quick-gps-link" id="quick-gps-btn">GPS</button>
+          </div>
+          <input
+            id="quick-stop"
+            name="quick_stop"
+            class="quick-stop-input"
+            inputmode="numeric"
+            list="stop-datalist"
+            placeholder="e.g. 2825"
+            autocomplete="off"
+          >
+          <div class="quick-stop-hint" id="quick-stop-hint" aria-live="polite"></div>
+        </div>
+
+        <div id="turnstile-container" class="field" hidden></div>
+
         <button type="submit" class="btn btn-hero-now" id="quick-submit-btn">
           Ghost bus spotted
         </button>
@@ -48,17 +66,19 @@
       <button type="button" class="btn btn-hero-usual" id="hero-usual-btn" hidden>
         Log usual stop NOW
       </button>
-      <button type="button" class="btn btn-hero-later" id="hero-later-btn">
-        Happened earlier or add route details
-      </button>
     </div>
   </header>
 
-  <main class="sheet">
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-msg"></span>
+    <button type="button" class="btn btn-secondary btn-small" id="undo-btn" hidden>Undo (10s)</button>
+  </div>
+
+  <main class="sheet" id="menu-sheet" hidden>
     <div class="container">
-      <div class="toast" id="toast" role="status" aria-live="polite" hidden>
-        <span id="toast-msg"></span>
-        <button type="button" class="btn btn-secondary btn-small" id="undo-btn" hidden>Undo (10s)</button>
+      <div class="menu-header">
+        <button type="button" class="btn btn-secondary btn-small" id="menu-close-btn">← Back</button>
+        <span class="menu-title">More options</span>
       </div>
 
       <div class="install-banner" id="install-banner" hidden>
@@ -67,7 +87,7 @@
       </div>
 
       <nav class="tabs" role="tablist" aria-label="App sections">
-        <button type="button" class="tab-btn" role="tab" id="tab-report" aria-controls="panel-report" aria-selected="true">Report</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-report" aria-controls="panel-report" aria-selected="true">Earlier / Details</button>
         <button type="button" class="tab-btn" role="tab" id="tab-tally" aria-controls="panel-tally" aria-selected="false">Public Tally</button>
         <button type="button" class="tab-btn" role="tab" id="tab-mine" aria-controls="panel-mine" aria-selected="false">My Reports</button>
         <button type="button" class="tab-btn" role="tab" id="tab-evidence" aria-controls="panel-evidence" aria-selected="false">Evidence &amp; Privacy</button>
@@ -109,21 +129,21 @@
             </div>
 
             <div class="field">
-              <label for="stop-name">Bus stop number (or stop name)</label>
-              <input id="stop-name" name="stop_name" inputmode="numeric" list="stop-datalist" placeholder="e.g. 2825 or Ballinteer (Broadford Rd)" autocomplete="off" required>
+              <label for="route">Bus route</label>
+              <input id="route" name="route" placeholder="e.g. 14, 15, 39A, C1" autocomplete="off">
+              <div class="chip-row" id="route-chips" aria-label="Common Dublin routes"></div>
+            </div>
+
+            <div class="field">
+              <label for="stop-name">Bus stop (optional)</label>
+              <input id="stop-name" name="stop_name" inputmode="numeric" list="stop-datalist" placeholder="e.g. 2825 or Ballinteer (Broadford Rd)" autocomplete="off">
               <datalist id="stop-datalist"></datalist>
             </div>
 
             <details class="extra-details" id="extra-details">
-              <summary>Add route, direction, or note (optional)</summary>
+              <summary>Add direction, what happened, or note (optional)</summary>
 
               <div class="field" style="margin-top:12px;">
-                <label for="route">Bus route (optional)</label>
-                <input id="route" name="route" placeholder="e.g. 14, 15, 39A, C1" autocomplete="off">
-                <div class="chip-row" id="route-chips" aria-label="Common Dublin routes"></div>
-              </div>
-
-              <div class="field">
                 <label for="direction">Direction (optional)</label>
                 <input id="direction" name="direction" placeholder="e.g. Northbound (City / Beaumont)">
                 <div class="chip-row" id="direction-chips"></div>
@@ -151,8 +171,6 @@
                 </label>
               </div>
             </details>
-
-            <div id="turnstile-container" class="field" hidden></div>
 
             <button type="submit" class="btn btn-primary" id="submit-btn" style="width:100%; min-height:56px; font-size:1.1rem;">
               Ghost bus spotted

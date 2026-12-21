@@ -200,6 +200,7 @@ async function handleCreateReport(request, env, rawPayload) {
   const dedupe_key = buildDedupeKey({
     route: report.route,
     stop_name: report.stop_name,
+    direction: report.direction,
     behaviour: report.behaviour,
     device_token_hash,
     ip_hash

@@ -67,6 +67,18 @@ describe('validation & helpers', () => {
     expect(res.value.behaviour).toBe('disappeared');
   });
 
+  it('accepts a route-only quick sighting without a stop and rejects when both are empty', () => {
+    const now = new Date('2026-12-21T18:20:00Z');
+    const routeOnly = validateReportPayload({ route: '14' }, now);
+    expect(routeOnly.ok).toBe(true);
+    expect(routeOnly.value.route).toBe('14');
+    expect(routeOnly.value.stop_name).toBe('');
+    expect(routeOnly.value.stop_id).toBe(null);
+
+    const empty = validateReportPayload({}, now);
+    expect(empty.ok).toBe(false);
+  });
+
   it('rejects future timestamps and coordinates outside Greater Dublin', () => {
     const now = new Date('2026-12-21T12:00:00Z');
     const future = validateReportPayload(

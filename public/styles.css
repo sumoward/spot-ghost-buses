@@ -68,14 +68,15 @@ a:focus-visible {
 /* Hero */
 .hero {
   position: relative;
-  min-height: 52vh;
+  min-height: 100svh;
   background:
-    linear-gradient(180deg, rgba(7, 88, 47, 0.35) 0%, rgba(7, 88, 47, 0.15) 45%, rgba(7, 88, 47, 0.88) 100%),
-    url('/assets/stencil.webp') center 28% / cover no-repeat;
+    linear-gradient(180deg, rgba(7, 88, 47, 0.25) 0%, rgba(7, 88, 47, 0.05) 55%, rgba(7, 88, 47, 0.25) 100%),
+    url('/assets/stencil.webp') center bottom / cover no-repeat;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: 16px 16px 24px;
+  justify-content: flex-start;
+  gap: 18px;
+  padding: 16px 16px 28px;
 }
 
 .hero-top {
@@ -83,9 +84,40 @@ a:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  max-width: 720px;
+  max-width: 520px;
   width: 100%;
   margin: 0 auto;
+}
+
+.hero-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu-btn {
+  min-height: 40px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 2px solid var(--cream);
+  background: rgba(17, 17, 17, 0.84);
+  color: var(--cream);
+  font-weight: 800;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.menu-title {
+  font-weight: 800;
+  font-size: 1rem;
+  color: var(--ink);
 }
 
 .brand-pill {
@@ -114,12 +146,24 @@ a:focus-visible {
 }
 
 .hero-actions {
-  max-width: 720px;
+  max-width: 520px;
   width: 100%;
-  margin: 24px auto 0;
+  margin: 4px auto 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.quick-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quick-optional {
+  font-weight: 600;
+  opacity: 0.78;
+  font-size: 0.9rem;
 }
 
 .hero-tagline {
@@ -131,10 +175,12 @@ a:focus-visible {
 }
 
 .quick-spot {
-  background: rgba(17, 17, 17, 0.86);
-  border: 3px solid var(--cream);
+  background: rgba(7, 88, 47, 0.32);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  border: 2px solid rgba(255, 248, 231, 0.72);
   border-radius: var(--radius);
-  padding: 16px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -166,13 +212,13 @@ a:focus-visible {
 
 .quick-stop-input {
   width: 100%;
-  min-height: 54px;
-  padding: 10px 14px;
+  min-height: 50px;
+  padding: 9px 14px;
   border-radius: 12px;
-  border: 3px solid var(--border);
-  background: var(--white);
+  border: 2px solid rgba(17, 17, 17, 0.85);
+  background: rgba(255, 255, 255, 0.86);
   color: var(--ink);
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   font-weight: 800;
   letter-spacing: 0.02em;
 }

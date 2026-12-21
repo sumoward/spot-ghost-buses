@@ -96,8 +96,11 @@ export function validateReportPayload(input, now = new Date()) {
     if (!stop_id) stop_id = numericStopMatch[1];
     stop_name = `Stop ${numericStopMatch[1]}`;
   }
-  if (!stop_name || (!numericStopMatch && stop_name.length < 2)) {
-    errors.push('Enter a bus stop number or stop name.');
+  if (stop_name && !numericStopMatch && stop_name.length < 2) {
+    errors.push('Enter a valid bus stop number or stop name.');
+  }
+  if (!route && !stop_name) {
+    errors.push('Enter a bus route number or bus stop.');
   }
 
   const direction = sanitizeText(input?.direction, 80);
@@ -170,9 +173,9 @@ export function needsManualModeration(report) {
   return { flagged: false, reason: '' };
 }
 
-export function buildDedupeKey({ route, stop_name, behaviour, device_token_hash, ip_hash }) {
+export function buildDedupeKey({ route, stop_name, direction = '', behaviour, device_token_hash, ip_hash }) {
   const actor = device_token_hash || ip_hash || 'anon';
-  return `${route}|${stop_name.toLowerCase()}|${behaviour}|${actor}`;
+  return `${route}|${String(stop_name || '').toLowerCase()}|${String(direction || '').toLowerCase()}|${behaviour}|${actor}`;
 }
 
 /**
