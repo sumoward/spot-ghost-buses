@@ -11,7 +11,7 @@ binding = "ASSETS"
 [[d1_databases]]
 binding = "DB"
 database_name = "spot-ghost-buses-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "59a2caf6-ba32-41a0-b435-2c895172cad9"
 migrations_dir = "migrations"
 
 [vars]
