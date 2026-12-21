@@ -217,6 +217,9 @@ a:focus-visible {
 }
 
 .quick-gps-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: rgba(251, 191, 36, 0.1);
   border: 1px solid var(--border-strong);
   color: var(--amber);
@@ -225,10 +228,23 @@ a:focus-visible {
   font-size: 0.76rem;
   font-weight: 800;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .quick-gps-link:hover {
   background: rgba(251, 191, 36, 0.22);
+}
+
+.quick-gps-link.active,
+#gps-btn.active {
+  background: var(--amber);
+  color: var(--ink-dark);
+  border-color: var(--amber);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.45);
+}
+
+.gps-icon {
+  flex-shrink: 0;
 }
 
 .quick-stop-input {
@@ -821,6 +837,80 @@ a:focus-visible {
 
 .install-fab:active {
   transform: scale(0.97);
+}
+
+/* Bottom-right info icon + Ghost Bus explainer modal */
+.info-fab {
+  position: fixed;
+  right: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 40;
+  width: 42px;
+  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+  background: rgba(10, 16, 24, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--amber-soft);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.info-fab:hover {
+  background: rgba(20, 32, 46, 0.96);
+  border-color: var(--amber);
+}
+
+.info-fab:active {
+  transform: scale(0.95);
+}
+
+.info-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(6, 10, 16, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.info-modal-card {
+  width: 100%;
+  max-width: 420px;
+  background: rgba(13, 21, 31, 0.96);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 18px;
+  color: var(--ink);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+}
+
+.info-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.info-modal-head h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: var(--amber-soft);
+}
+
+.info-modal-card p {
+  margin: 0 0 10px;
+  font-size: 0.93rem;
 }
 
 /* Stormy lightning strike overlay */

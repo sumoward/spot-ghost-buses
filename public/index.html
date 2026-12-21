@@ -48,7 +48,10 @@
           <div class="quick-field">
             <div class="quick-spot-row">
               <label for="quick-stop" class="quick-spot-label">Stop <span class="quick-optional">(opt.)</span></label>
-              <button type="button" class="quick-gps-link" id="quick-gps-btn">GPS</button>
+              <button type="button" class="quick-gps-link" id="quick-gps-btn" aria-pressed="false" title="Attach coarse location (~100m)">
+                <svg class="gps-icon" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+                <span class="gps-btn-text">GPS</span>
+              </button>
             </div>
             <input
               id="quick-stop"
@@ -75,10 +78,26 @@
       </button>
     </div>
 
-    <button type="button" class="install-fab" id="home-install-btn" aria-label="Add Spot Ghost Buses app to your phone home screen">
-      + Add app
+    <button type="button" class="install-fab" id="home-install-btn" aria-label="Install Spot Ghost Buses on your phone">
+      Install
+    </button>
+
+    <button type="button" class="info-fab" id="info-btn" aria-label="What is a ghost bus?" title="What is a ghost bus?">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
     </button>
   </header>
+
+  <div class="info-modal-backdrop" id="info-modal" role="dialog" aria-modal="true" aria-labelledby="info-modal-title" hidden>
+    <div class="info-modal-card">
+      <div class="info-modal-head">
+        <h2 id="info-modal-title">What is a ghost bus?</h2>
+        <button type="button" class="quick-gps-link" id="info-close-btn" aria-label="Close">×</button>
+      </div>
+      <p>A <strong>ghost bus</strong> is a bus shown as approaching or due on the TFI Live app or a real-time stop display that counts down and then vanishes — or never turns up at all.</p>
+      <p class="muted">Spot Ghost Buses lets Dublin commuters log sightings in seconds with no account required. Community reports are published as open evidence (separate from official NTA cancellation figures).</p>
+      <button type="button" class="btn btn-primary btn-small" id="info-ok-btn" style="width:100%; margin-top:8px;">Got it</button>
+    </div>
+  </div>
 
   <div class="turnstile-bar" id="turnstile-bar" hidden>
     <div id="turnstile-container"></div>
@@ -127,7 +146,10 @@
 
             <div class="field" id="gps-block">
               <div class="row-actions" style="margin-top:0">
-                <button type="button" class="btn btn-secondary btn-small" id="gps-btn">Use my location to find stop</button>
+                <button type="button" class="btn btn-secondary btn-small" id="gps-btn" aria-pressed="false">
+                  <svg class="gps-icon" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+                  <span class="gps-btn-text">Turn GPS on</span>
+                </button>
                 <span class="muted" id="gps-status" aria-live="polite"></span>
               </div>
               <div class="chip-row" id="nearby-stops"></div>

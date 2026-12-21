@@ -220,6 +220,7 @@ let dynamicStops = [];
 let routeLightningTimer = null;
 let lastLightningRoute = '';
 let lastLightningAt = 0;
+let gpsEnabled = false;
 
 function triggerLightningStrike() {
   const layer = $('lightning-layer');
@@ -336,10 +337,7 @@ function setReportMode(mode, { scrollToForm = false, autoGps = false } = {}) {
 
   if (isLater) {
     // Clear live GPS coordinates so earlier incidents never leak current location
-    $('lat-coarse').value = '';
-    $('lon-coarse').value = '';
-    $('gps-status').textContent = '';
-    $('nearby-stops').innerHTML = '';
+    setGpsOff();
     $('form-heading').textContent = 'Report a ghost bus from earlier';
     $('form-subtext').textContent = 'Pick roughly when it happened, enter the stop number (and optional route), and submit.';
     if (!$('occurred-at').value) {
@@ -360,67 +358,72 @@ function setReportMode(mode, { scrollToForm = false, autoGps = false } = {}) {
   }
 }
 
-// --- GPS & Nearest Stops ---
-function requestLocation({ fillQuickInput = false } = {}) {
+// --- GPS Toggle (coarse location only — never overwrites route or stop) ---
+function updateGpsUi(state, message = '') {
+  const quickBtn = $('quick-gps-btn');
+  const formBtn = $('gps-btn');
   const status = $('gps-status');
-  const quickHint = $('quick-stop-hint');
+  const isOn = state === 'on';
+  const isLoading = state === 'loading';
+
+  if (quickBtn) {
+    quickBtn.classList.toggle('active', isOn);
+    quickBtn.setAttribute('aria-pressed', String(isOn));
+    const label = quickBtn.querySelector('.gps-btn-text');
+    if (label) label.textContent = isLoading ? 'GPS…' : isOn ? 'GPS on' : 'GPS';
+  }
+  if (formBtn) {
+    formBtn.classList.toggle('active', isOn);
+    formBtn.setAttribute('aria-pressed', String(isOn));
+    const label = formBtn.querySelector('.gps-btn-text');
+    if (label) label.textContent = isLoading ? 'Getting GPS…' : isOn ? 'GPS on' : 'Turn GPS on';
+  }
+  if (status) {
+    status.textContent = message;
+  }
+}
+
+function setGpsOff({ announce = false } = {}) {
+  gpsEnabled = false;
+  $('lat-coarse').value = '';
+  $('lon-coarse').value = '';
+  if ($('nearby-stops')) $('nearby-stops').innerHTML = '';
+  updateGpsUi('off', '');
+  if (announce) showToast('GPS turned off.');
+}
+
+function toggleGps() {
+  if (gpsEnabled) {
+    setGpsOff({ announce: true });
+    return;
+  }
+  requestLocation();
+}
+
+function requestLocation() {
   if (!('geolocation' in navigator)) {
-    status.textContent = 'Location unavailable — type your stop number.';
-    if (fillQuickInput && quickHint) quickHint.textContent = 'Location unavailable — type your stop number.';
+    updateGpsUi('off', 'Location unavailable on this device.');
+    showToast('GPS is unavailable on this device.', { isError: true });
     return;
   }
 
-  status.textContent = 'Finding nearest bus stop…';
-  if (fillQuickInput && quickHint) quickHint.textContent = 'Finding nearest bus stop…';
+  updateGpsUi('loading', 'Turning GPS on…');
   navigator.geolocation.getCurrentPosition(
-    async (pos) => {
+    (pos) => {
       const lat = roundCoarse(pos.coords.latitude);
       const lon = roundCoarse(pos.coords.longitude);
       $('lat-coarse').value = String(lat);
       $('lon-coarse').value = String(lon);
-
-      let stops = [];
-      try {
-        const res = await fetch(`/api/stops/nearby?lat=${lat}&lon=${lon}`);
-        if (res.ok) {
-          const data = await res.json();
-          stops = data.stops || [];
-        }
-      } catch {
-        // Offline fallback to seed stops
-      }
-
-      if (stops.length === 0) {
-        stops = SEED_STOPS.map((s) => ({
-          ...s,
-          distance_m: haversineMeters(lat, lon, s.lat, s.lon)
-        }))
-          .filter((s) => s.distance_m <= 5000)
-          .sort((a, b) => a.distance_m - b.distance_m)
-          .slice(0, 4);
-      }
-
-      if (stops.length > 0) {
-        status.textContent = `Coarse location saved (~100m). Tap your stop:`;
-        renderNearbyStops(stops);
-        if (fillQuickInput) {
-          const nearest = stops[0];
-          $('quick-stop').value = nearest.stop_id || nearest.stop_name;
-          if (quickHint) {
-            quickHint.textContent = `Stop ${nearest.stop_id} · ${nearest.stop_name} (~${nearest.distance_m}m)`;
-          }
-          selectStop(nearest);
-        } else if (!$('stop-name').value) {
-          selectStop(stops[0]);
-        }
-      } else {
-        status.textContent = 'Coarse location saved (~100m). Type your stop number below.';
-        if (fillQuickInput && quickHint) quickHint.textContent = 'No nearby stop matched — type your stop number.';
-      }
+      gpsEnabled = true;
+      updateGpsUi('on', 'GPS on — coarse location (~100m) will be attached.');
+      showToast('GPS on — coarse location (~100m) attached.');
     },
     () => {
-      status.textContent = 'Location not shared — type your stop number below.';
-      if (fillQuickInput && quickHint) quickHint.textContent = 'Location not shared — type your stop number.';
+      gpsEnabled = false;
+      $('lat-coarse').value = '';
+      $('lon-coarse').value = '';
+      updateGpsUi('off', 'Location not shared.');
+      showToast('Location permission not granted.', { isError: true });
     },
     { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
   );
@@ -1059,6 +1062,22 @@ function init() {
   $('menu-toggle-btn').onclick = () => openMenu('report');
   $('menu-close-btn').onclick = closeMenu;
 
+  const infoModal = $('info-modal');
+  const openInfo = () => {
+    if (infoModal) infoModal.hidden = false;
+  };
+  const closeInfo = () => {
+    if (infoModal) infoModal.hidden = true;
+  };
+  if ($('info-btn')) $('info-btn').onclick = openInfo;
+  if ($('info-close-btn')) $('info-close-btn').onclick = closeInfo;
+  if ($('info-ok-btn')) $('info-ok-btn').onclick = closeInfo;
+  if (infoModal) {
+    infoModal.addEventListener('click', (e) => {
+      if (e.target === infoModal) closeInfo();
+    });
+  }
+
   $('quick-route').addEventListener('input', (e) => {
     const val = e.target.value;
     const prevRoute = $('route').value.trim().toUpperCase();
@@ -1079,8 +1098,6 @@ function init() {
   });
 
   $('quick-stop').addEventListener('input', (e) => {
-    $('lat-coarse').value = '';
-    $('lon-coarse').value = '';
     renderQuickStopHint(e.target.value);
     const resolved = resolveStopInput(e.target.value);
     $('stop-name').value = resolved ? resolved.stop_name : '';
@@ -1088,7 +1105,7 @@ function init() {
     scheduleStopSearch(e.target.value);
   });
 
-  $('quick-gps-btn').onclick = () => requestLocation({ fillQuickInput: true });
+  $('quick-gps-btn').onclick = toggleGps;
 
   $('quick-spot-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1138,7 +1155,7 @@ function init() {
     });
   };
 
-  $('gps-btn').onclick = () => requestLocation();
+  $('gps-btn').onclick = toggleGps;
   $('undo-btn').onclick = handleUndo;
 
   $('route').addEventListener('input', (e) => {
@@ -1150,8 +1167,6 @@ function init() {
     renderDirectionChips(val);
   });
   $('stop-name').addEventListener('input', (e) => {
-    $('lat-coarse').value = '';
-    $('lon-coarse').value = '';
     const resolved = resolveStopInput(e.target.value);
     $('stop-id').value = resolved?.stop_id || '';
     $('quick-stop').value = resolved?.stop_id || e.target.value;
@@ -1288,7 +1303,7 @@ function init() {
     openMenu('report');
     setReportMode('later');
   } else if (params.get('mode') === 'now') {
-    requestLocation({ fillQuickInput: true });
+    requestLocation();
   }
 
   if ('serviceWorker' in navigator) {

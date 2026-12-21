@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spot-ghost-buses-v15';
+const CACHE_NAME = 'spot-ghost-buses-v16';
 const APP_SHELL = [
   '/',
   '/index.html',
