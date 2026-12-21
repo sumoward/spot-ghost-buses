@@ -32,8 +32,6 @@ Verified 21 December 2026: `GET /api/stats` and `GET /api/reports` are implement
   "direction": "",                 // ≤80 chars, sanitized
   "behaviour": "disappeared",      // canonical key (aliases resolved server-side)
   "note": "",                      // ≤280 chars, sanitized
-  "lat_coarse": 53.278,            // rounded to 3 decimals (~100 m); null unless both coords given
-  "lon_coarse": -6.256,            // must be within Greater Dublin bounds (lat 53.05–53.7, lon -6.75–-5.95)
   "source": "pwa" | "agent" | "paste"
 }
 ```
@@ -89,12 +87,12 @@ No DB required for the route itself; probes `SELECT 1` if `env.DB` is bound.
 { "ok": true, "feed_version": "…", "routes": [ { "route": "14", "name": "…", "directions": ["…", "…"] } ] }
 ```
 
-Served from the built-in `DUBLIN_ROUTES` seed (27 routes). Not DB-backed (**UNVERIFIED** whether the GTFS-seeded `routes` table is ever consulted — code path uses the seed constant only).
+Served from imported D1 routes when present, with seed directions for known routes and a feed version; otherwise returns the built-in seed.
 
 ### 3.3 `GET /api/stops/nearby?lat=&lon=`
 
 - `lat`, `lon` must be finite numbers, else `400 { ok:false, error:"Provide valid lat and lon query parameters." }`.
-- Catalog: D1 `stops` table (max 2000 rows, `routes_hint` split into `routes[]`); falls back to built-in `DUBLIN_STOPS` seed on empty/failed query.
+- Catalog: D1 `stops` table (`routes_hint` split into `routes[]`); falls back to built-in `DUBLIN_STOPS` seed on empty/failed query.
 - Returns the **5** nearest stops within **5000 m** (haversine), sorted by distance.
 
 ```json
@@ -127,7 +125,7 @@ JSON body. Fields (all optional unless noted):
 | `direction` | ≤80 chars |
 | `behaviour` | defaults to `disappeared`; alias map: `vanished`/`ghost`/`ghosted`→`disappeared`; `shown`/`no_show`/`noshow`→`shown_never_came`; `never_arrived`/`cancelled`→`never_came`; `full`/`drove_past`→`drove_past_full`; unknown → 400 |
 | `note` | ≤280 chars |
-| `lat` / `lat_coarse`, `lon` / `lon_coarse` | both or neither; 3-decimal rounding; Dublin bounds check |
+| `lat` / `lat_coarse`, `lon` / `lon_coarse` | legacy inputs ignored; new reports do not store GPS |
 | `occurred_at` / `time` | ISO time; must be ≤ now + 10 min and ≥ now − 30 days, else 400 |
 | `report_mode` | `"later"` to force later-mode; otherwise derived from presence of a time |
 | `source` | `pwa` (default) / `agent` / `paste`; anything else coerced to `pwa` |
@@ -139,15 +137,13 @@ Non-object / unparseable JSON body → `400 { ok:false, error:"Invalid JSON body
 
 **Processing order (first failure wins):**
 
-1. `SUBMISSIONS_PAUSED=true` → `503` ("Submissions are temporarily paused…").
-2. No `DB` binding → `500`.
-3. Payload validation → `400` with `errors[]` (human-readable messages).
-4. Turnstile check (see §7) → `403` on failure.
-5. Rate limit → `429` (see §6.2).
-6. Idempotent replay check → `200` (see §6.3).
-7. Dedupe check → may mark `duplicate` (see §6.1).
-8. Moderation/auto-approve decision (see §7).
-9. Insert row + `moderation_log` entry.
+1. Missing DB binding or required production secrets → `500` / `503`.
+2. Same-device replay of an existing report → `200` (see §6.3).
+3. `SUBMISSIONS_PAUSED=true` → `503`.
+4. Payload validation → `400` with human-readable `errors[]`.
+5. Turnstile verification → `403` on challenge failure, `503` on provider failure.
+6. Rate limit → `429` with `Retry-After`.
+7. Evaluate duplicate and moderation status, then insert the report and audit entry together.
 
 **Success response — `201`:**
 
@@ -200,12 +196,12 @@ GHOST route=14 stop="Ballinteer (Broadford Rd)" behaviour=disappeared direction=
 All three (`GET /api/reports`, `GET /api/export.json`, `GET /api/export.csv`) share one query implementation (`queryApprovedReports`):
 
 - **Only `status = 'approved'` rows** are ever returned.
-- **Filters:** `route` (trimmed, uppercased), `behaviour` (trimmed, lowercased; only applied if it is a canonical key — aliases/unknown values are silently ignored, not an error), `from` / `to` (raw string bounds on `occurred_at`, compared as ISO strings — semantics assume ISO-8601 lexicographic ordering, **UNVERIFIED** for non-ISO input).
-- **Pagination:** `limit` (clamped ≥1) and `offset` (clamped ≥0). Defaults/caps: `/api/reports` 50/200; exports 500/5000.
-- **Order:** `occurred_at DESC`.
+- **Filters:** `route` and canonical `behaviour` are validated. `from` / `to` accept ISO dates or timestamps with an explicit zone; date-only bounds include the calendar day (UTC). Invalid or inverted filters return `400`.
+- **Pagination:** `limit` must be a positive integer and `offset` a non-negative integer. Defaults/caps: `/api/reports` 50/200; exports 500/5000. Invalid values return `400`. CSV exposes `X-Total-Count` and `Link: …; rel="next"` when more rows exist.
+- **Order:** `occurred_at DESC, id DESC`.
 - Missing `DB` binding → `500`.
 
-Returned row fields: `id, occurred_at, created_at, report_mode, route, stop_id, stop_name, direction, behaviour, note, lat_coarse, lon_coarse, source` (no status, no hashes).
+Returned row fields: `id, occurred_at, created_at, report_mode, route, stop_id, stop_name, direction, behaviour, note, source` (no status, hashes, or reporter coordinates).
 
 ### 5.1 `GET /api/reports`
 
@@ -217,7 +213,7 @@ Returned row fields: `id, occurred_at, created_at, report_mode, route, stop_id, 
 
 ### 5.2 `GET /api/stats`
 
-Aggregates over the **latest 10 000 approved** rows (`LIMIT 10000`, `occurred_at DESC`). Hour/day bucketing uses the `Europe/Dublin` timezone.
+Totals, routes, stops, modes and behaviours cover all approved reports. Hour/day bucketing covers the last 30 days (`time_window_start`) in `Europe/Dublin` time.
 
 ```json
 {
@@ -236,7 +232,7 @@ Aggregates over the **latest 10 000 approved** rows (`LIMIT 10000`, `occurred_at
 - `by_route` / `by_stop`: top 20 each, count-desc.
 - `by_behaviour`: all four canonical keys, zero-filled.
 - `by_hour_dublin`: 24 entries, hour 0–23.
-- `by_day`: last 30 distinct days, ascending.
+- `by_day`: non-empty days in the last-30-day window, ascending.
 - Stop keying prefers `stop_id` (`id:…`) else lowercased `stop_name`; label formats as `Stop <id> · <name>`.
 - `500` if no `DB`.
 
@@ -252,10 +248,10 @@ Header: `Content-Disposition: attachment; filename="spot-ghost-buses-reports.jso
 
 ### 5.4 `GET /api/export.csv`
 
-Same filters as §5.1. CSV header row (13 columns):
+Same filters as §5.1. CSV header row (11 columns):
 
 ```
-id,occurred_at,created_at,report_mode,route,stop_id,stop_name,direction,behaviour,note,lat_coarse,lon_coarse,source
+id,occurred_at,created_at,report_mode,route,stop_id,stop_name,direction,behaviour,note,source
 ```
 
 - Values escaped: quotes doubled, fields containing `"` `,` newline wrapped in quotes.
@@ -284,9 +280,9 @@ id,occurred_at,created_at,report_mode,route,stop_id,stop_name,direction,behaviou
 
 - If `client_id` is a valid UUID **and** a `device_token` was supplied (body or `X-Device-Token` header):
   - Existing row with that id **and** matching `device_token_hash` → replay: `200` with `{ ok:true, id, status, duplicate, created_at, report }` and `idempotent: true`. No new row, no rate-limit/dedupe side effects.
-  - Existing row with a **different** device hash → the client_id is ignored and a fresh UUID is generated.
+  - Existing row with a **different** device hash → returns `409` if a write with that identifier conflicts.
 - `client_id` without a device token (or a non-UUID `client_id`) → always a fresh UUID (**UNVERIFIED** why idempotency is gated on device presence; appears intentional to prevent id-guessing replays).
-- Note: the replay path runs **after** validation/Turnstile/rate-limit checks (§4.1 order), so a paused/malformed retry can still fail before replay.
+- Note: same-device replays of existing rows are checked before new-write pause, validation, Turnstile and rate-limit checks.
 
 ---
 
@@ -309,16 +305,16 @@ Every submission writes a `moderation_log` row (`actor='system'`, action ∈ `au
 
 - **No accounts, no cookies** (README); no PII collected beyond what the client sends.
 - IPs are never stored raw — only `SHA-256(salt:ip)`; device tokens only as `SHA-256(salt:device:token)`. Hashes never appear in any response.
-- GPS is rounded to 3 decimals (~111 m lat / ~67 m lon at Dublin latitude) before storage; both-or-neither rule; Greater Dublin bounds enforced.
+- The app uses GPS only for on-device stop suggestions. Report endpoints ignore legacy coordinate inputs; public reports and exports exclude GPS including on older rows.
 - Free text (`stop_name`, `direction`, `note`) sanitized: control chars → space, whitespace collapsed, length-capped (120/80/280).
-- Public list/stats/export endpoints expose only coarse fields; `note` is user text and is included in public responses/exports by design.
+- Public list/stats/export endpoints omit reporter coordinates; `note` is user text and is included in public responses/exports by design.
 - Turnstile is optional: if `TURNSTILE_SECRET_KEY` is unset, verification is skipped (`{ok:true, skipped:true}`); if set but no token supplied → `403 "Please complete the bot check and try again."`. Site key is publicly disclosed via `/api/health`.
 - Admin token comparison is constant-time (`timingSafeEqualStr`).
 - **Retention:** a scheduled worker (cron `0 3 * * *`, `wrangler.toml`) deletes rows with status `pending|rejected|duplicate|withdrawn` older than `PENDING_RETENTION_DAYS` (default 90, min 7). Approved rows are never purged by this job.
 
 ### 7.3 Admin endpoints
 
-Auth: `Authorization: Bearer <ADMIN_TOKEN>` compared constant-time against `env.ADMIN_TOKEN`. Missing header/prefix, unset `ADMIN_TOKEN`, or mismatch → `401 { ok:false, error:"Unauthorized" }`. Actor recorded as `Cf-Access-Authenticated-User-Email` header if present, else `"admin-token"`. README recommends additionally fronting `/api/admin/*` with Cloudflare Access in production (**UNVERIFIED** deployment practice).
+Auth: `Authorization: Bearer <ADMIN_TOKEN>` compared constant-time against `env.ADMIN_TOKEN`. Missing header/prefix, unset `ADMIN_TOKEN`, or mismatch → `401 { ok:false, error:"Unauthorized" }`. When `REQUIRE_ACCESS_IDENTITY=true`, the Worker also requires the gateway-provided `Cf-Access-Authenticated-User-Email` header and records it as actor. Configure Cloudflare Access on all admin routes and disable bypass hostnames; the header is not independently verified by the Worker.
 
 #### `GET /api/admin/reports?status=`
 
@@ -378,13 +374,8 @@ Validation error messages (400, `errors[]`): route format, stop required, behavi
 
 ---
 
-## 10. UNVERIFIED / inferred items (consolidated)
+## 10. Operational notes
 
-1. README says "10-second Undo"; server enforces **5 minutes** (`handleWithdrawReport`). Client-side limit assumed but not inspected here.
-2. Idempotent replay (§6.3) requires a device token; behavior for `client_id`-only retries (fresh UUID) is code-confirmed but the rationale is inferred.
-3. `from`/`to` filters rely on ISO string comparison; behavior with malformed dates is untested.
-4. `GET /api/reports?behaviour=` silently ignores non-canonical values (e.g. `ghost`) rather than erroring — confirmed in code, intent inferred.
-5. `/api/routes` and stop catalog fall back to seed constants; production GTFS-seeded tables are assumed but the worker only reads `stops` (not `routes`) from D1.
-6. Cloudflare Access in front of `/api/admin/*` is a README recommendation, not enforced by the Worker code.
-7. Reports submitted without a device token store the IP hash as `device_token_hash`, making them effectively un-undoable — inferred from code, no test coverage inspected.
-8. `FEED_VERSION` value is the current seed constant; production value after GTFS import unconfirmed.
+- The Undo toast lasts 10 seconds; the API withdrawal window is five minutes from server creation.
+- Reports submitted without a device token do not support same-device replay or withdrawal.
+- Check the import version with `/api/routes`; health reports the bundled seed version.

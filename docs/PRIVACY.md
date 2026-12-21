@@ -15,15 +15,14 @@ long we keep it, and your rights, in plain English.
 - **Tracking cookies.** No ad trackers, no analytics cookies, no cross-site tracking. The app keeps a
   small amount of data *on your own device* (saved "usual journey", offline outbox, random device
   token) purely so the app works; it never leaves your device except as part of a report.
-- **Precise location.** Your exact GPS position is never stored.
+- **GPS coordinates.** GPS suggestions run on your device. New reports do not send or store your coordinates.
 
 ## What we collect (per report)
 
 - **The report itself:** route, stop, direction, behaviour (e.g. "disappeared"), optional short note,
   and when it happened.
-- **Coarse location — optional.** If you tap "Use my location", coordinates are rounded to roughly
-  **100 metres** before storage (3 decimal places) and used only to suggest the nearest bus stop.
-  You can always report without sharing GPS.
+- **Selected stop — optional.** Tap GPS to find suggested stops using your device's local catalogue.
+  A stop you choose may be published with the report. You can enter it manually or leave it blank.
 - **A salted, one-way IP hash.** Your IP address is never stored in plain text (see below).
 - **A salted device-token hash.** A random per-device token is hashed the same way so only the
   submitting device can undo/withdraw its report.
@@ -70,7 +69,7 @@ long we keep it, and your rights, in plain English.
 - Approved reports are downloadable by anyone as **CSV / JSON** (`/api/export.csv`,
   `/api/export.json`), licensed **CC BY 4.0**.
 - Exported fields: report ID, `occurred_at`, `created_at`, report mode, route, stop id/name,
-  direction, behaviour, note, coarse location (if shared), source.
+  direction, behaviour, note, and source. No reporter GPS coordinates are included, even for older reports.
 - Exports contain **no** IP hashes, device tokens, emails, names, or accounts — those fields do not
   exist in the export.
 - Exports are labelled: **"Community ghost-bus reports (not official NTA cancellation figures)"**.
@@ -95,8 +94,8 @@ long we keep it, and your rights, in plain English.
 - **Objection:** contact us; processing here is minimal and abuse-prevention based, but we will respond.
 - **Complaint:** Irish Data Protection Commission (dpc.ie).
 
-Legal bases, in plain terms: coarse location is processed only with your **consent** (you tap "Use my
-location"); report content and salted hashes are processed for our **legitimate interest** in
+Legal bases, in plain terms: GPS access runs on your device only with your **consent** (you tap GPS);
+report content and salted hashes are processed for our **legitimate interest** in
 publishing community evidence and preventing abuse.
 
 ## Contact
