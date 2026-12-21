@@ -76,8 +76,8 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 18px;
-  padding: 16px 16px 28px;
+  gap: 8px;
+  padding: 10px 14px 24px;
 }
 
 .hero-top {
@@ -149,16 +149,24 @@ a:focus-visible {
 .hero-actions {
   max-width: 520px;
   width: 100%;
-  margin: 4px auto 0;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+}
+
+.quick-fields-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 8px;
+  align-items: end;
 }
 
 .quick-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .quick-optional {
@@ -181,23 +189,23 @@ a:focus-visible {
   -webkit-backdrop-filter: blur(4px);
   border: 2px solid rgba(255, 248, 231, 0.72);
   border-radius: var(--radius);
-  padding: 14px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .quick-spot-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .quick-spot-label {
   color: var(--cream);
   font-weight: 800;
-  font-size: 1rem;
+  font-size: 0.9rem;
 }
 
 .quick-gps-link {
@@ -205,38 +213,41 @@ a:focus-visible {
   border: 1.5px solid var(--cream);
   color: var(--cream);
   border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 0.82rem;
+  padding: 2px 9px;
+  font-size: 0.78rem;
   font-weight: 700;
   cursor: pointer;
 }
 
 .quick-stop-input {
   width: 100%;
-  min-height: 50px;
-  padding: 9px 14px;
-  border-radius: 12px;
+  min-height: 44px;
+  padding: 7px 10px;
+  border-radius: 10px;
   border: 2px solid rgba(17, 17, 17, 0.85);
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.88);
   color: var(--ink);
-  font-size: 1.25rem;
+  font-size: 1.1rem;
   font-weight: 800;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
 }
 
 .quick-stop-hint {
   color: #ffd400;
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 700;
-  min-height: 1.2em;
+}
+
+.quick-stop-hint:empty {
+  display: none;
 }
 
 .quick-timestamp {
   color: var(--cream);
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   font-weight: 600;
   text-align: center;
-  opacity: 0.92;
+  opacity: 0.9;
 }
 
 .extra-details {
@@ -286,11 +297,11 @@ a:focus-visible {
 
 .btn-hero-now {
   width: 100%;
-  min-height: 68px;
-  font-size: 1.35rem;
+  min-height: 54px;
+  font-size: 1.2rem;
   background: var(--cream);
   color: var(--ink);
-  box-shadow: 0 6px 0 var(--border);
+  box-shadow: 0 5px 0 var(--border);
 }
 
 .btn-hero-now:hover {

@@ -25,34 +25,36 @@
 
     <div class="hero-actions">
       <form class="quick-spot" id="quick-spot-form" novalidate>
-        <div class="quick-field">
-          <label for="quick-route" class="quick-spot-label">Bus route</label>
-          <input
-            id="quick-route"
-            name="quick_route"
-            class="quick-stop-input"
-            placeholder="e.g. 14, 39A, C1"
-            autocomplete="off"
-            required
-          >
-        </div>
-
-        <div class="quick-field">
-          <div class="quick-spot-row">
-            <label for="quick-stop" class="quick-spot-label">Bus stop <span class="quick-optional">(optional)</span></label>
-            <button type="button" class="quick-gps-link" id="quick-gps-btn">GPS</button>
+        <div class="quick-fields-grid">
+          <div class="quick-field">
+            <label for="quick-route" class="quick-spot-label">Bus route</label>
+            <input
+              id="quick-route"
+              name="quick_route"
+              class="quick-stop-input"
+              placeholder="e.g. 14, C1"
+              autocomplete="off"
+              required
+            >
           </div>
-          <input
-            id="quick-stop"
-            name="quick_stop"
-            class="quick-stop-input"
-            inputmode="numeric"
-            list="stop-datalist"
-            placeholder="e.g. 2825"
-            autocomplete="off"
-          >
-          <div class="quick-stop-hint" id="quick-stop-hint" aria-live="polite"></div>
+
+          <div class="quick-field">
+            <div class="quick-spot-row">
+              <label for="quick-stop" class="quick-spot-label">Stop <span class="quick-optional">(opt.)</span></label>
+              <button type="button" class="quick-gps-link" id="quick-gps-btn">GPS</button>
+            </div>
+            <input
+              id="quick-stop"
+              name="quick_stop"
+              class="quick-stop-input"
+              inputmode="numeric"
+              list="stop-datalist"
+              placeholder="e.g. 2825"
+              autocomplete="off"
+            >
+          </div>
         </div>
+        <div class="quick-stop-hint" id="quick-stop-hint" aria-live="polite"></div>
 
         <button type="submit" class="btn btn-hero-now" id="quick-submit-btn">
           Ghost bus spotted
