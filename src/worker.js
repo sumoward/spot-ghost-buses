@@ -49,6 +49,10 @@ function getClientIp(request) {
   );
 }
 
+function reportRateLimit(env) {
+  return Math.max(1, Number(env.RATE_LIMIT_PER_HOUR || 20));
+}
+
 async function verifyTurnstile(token, ip, env) {
   if (!env?.TURNSTILE_SECRET_KEY) {
     return { ok: true, skipped: true };
@@ -299,7 +303,7 @@ async function handleCreateReport(request, env, rawPayload) {
   }
 
   // Rate limiting per IP hash per rolling hour (stricter for unverified agent posts)
-  const baseMaxPerHour = Math.max(1, Number(env?.RATE_LIMIT_PER_HOUR || 20));
+  const baseMaxPerHour = reportRateLimit(env);
   const agentMaxPerHour = Math.max(1, Number(env?.AGENT_RATE_LIMIT_PER_HOUR || 5));
   const maxPerHour = forceAgentPending ? Math.min(baseMaxPerHour, agentMaxPerHour) : baseMaxPerHour;
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
@@ -460,17 +464,34 @@ async function handleWithdrawReport(request, env, id, pending) {
     return json({ ok: false, error: 'Undo window has expired.' }, 409);
   }
 
-  const nowIso = new Date().toISOString();
-  await env.DB.batch([
-    ...(pending ? [env.DB.prepare(
-      'INSERT INTO report_cancellations (report_id, device_token_hash, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING'
-    ).bind(id, device_token_hash, nowIso)] : []),
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const statements = [
     env.DB.prepare("UPDATE reports SET status = 'withdrawn' WHERE id = ? AND device_token_hash = ? AND status != 'withdrawn'")
       .bind(id, device_token_hash),
     env.DB.prepare(
       "INSERT INTO moderation_log (report_id, action, actor, reason, created_at) SELECT ?, 'withdraw', 'submitter', 'undo', ? WHERE changes() = 1"
     ).bind(id, nowIso)
-  ]);
+  ];
+  if (!row) {
+    if (env.REQUIRE_IP_HASH_SALT === 'true' && !env.IP_HASH_SALT) {
+      return json({ ok: false, error: 'Pending Undo is temporarily unavailable.' }, 503);
+    }
+    const ipHash = await sha256Hex(`${env.IP_HASH_SALT || 'spot-ghost-buses-dev-salt'}:${getClientIp(request)}`);
+    const oneHourAgo = new Date(now.getTime() - 3600_000).toISOString();
+    statements.push(
+      env.DB.prepare(`INSERT INTO report_cancellations (report_id, device_token_hash, created_at, ip_hash)
+        SELECT ?, ?, ?, ?
+        WHERE (SELECT COUNT(*) FROM report_cancellations WHERE ip_hash = ? AND created_at >= ?) < ?
+        ON CONFLICT DO NOTHING`).bind(id, device_token_hash, nowIso, ipHash, ipHash, oneHourAgo, reportRateLimit(env)),
+      env.DB.prepare('SELECT 1 FROM report_cancellations WHERE report_id = ? AND device_token_hash = ?')
+        .bind(id, device_token_hash)
+    );
+  }
+  const [withdrawn, , , cancellation] = await env.DB.batch(statements);
+  if (!row && !withdrawn.meta.changes && !cancellation.results.length) {
+    return json({ ok: false, error: 'Too many pending withdrawals from this connection.' }, 429, { 'Retry-After': '3600' });
+  }
 
   return json({ ok: true, id, status: 'withdrawn' });
 }

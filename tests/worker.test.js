@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 function createTestDb() {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
-  for (const migration of ['0001_init.sql', '0002_indexes.sql', '0004_report_cancellations.sql']) {
+  for (const migration of ['0001_init.sql', '0002_indexes.sql', '0004_report_cancellations.sql', '0005_report_cancellation_limits.sql']) {
     db.exec(readFileSync(new URL(`../migrations/${migration}`, import.meta.url), 'utf8'));
   }
 
@@ -52,6 +52,21 @@ function makeEnv(overrides = {}) {
 }
 
 describe('Cloudflare Worker API', () => {
+  it('limits new pending cancellations from one connection but permits an idempotent retry', async () => {
+    const env = makeEnv({ RATE_LIMIT_PER_HOUR: '1' });
+    const cancel = (id, token) => worker.fetch(new Request(`https://spotghostbuses.ie/api/reports/${id}?pending=1`, {
+      method: 'DELETE', headers: { 'CF-Connecting-IP': '192.0.2.1', 'X-Device-Token': token }
+    }), env);
+    const first = '11111111-1111-4111-8111-111111111111';
+    const second = '22222222-2222-4222-8222-222222222222';
+    expect((await cancel(first, 'device-a')).status).toBe(200);
+    const limited = await cancel(second, 'device-b');
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('Retry-After')).toBeTruthy();
+    expect((await cancel(first, 'device-a')).status).toBe(200);
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM report_cancellations').first()).toEqual({ count: 1 });
+  });
+
   it('honours pending Undo before a delayed submission reaches its database write', async () => {
     const env = makeEnv();
     const base = 'https://spotghostbuses.ie/api/reports';
