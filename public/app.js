@@ -989,28 +989,51 @@ function setupInstallBanner() {
   const banner = $('install-banner');
   const btn = $('install-btn');
   const text = $('install-text');
+  const homeBtn = $('home-install-btn');
+
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+
+  if (isStandalone && homeBtn) {
+    homeBtn.hidden = true;
+  }
+
+  async function triggerInstall() {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      if (choice?.outcome === 'accepted') {
+        banner.hidden = true;
+        if (homeBtn) homeBtn.hidden = true;
+      }
+    } else if (isIos) {
+      showToast('On iPhone Safari: tap Share (square with arrow), then "Add to Home Screen".');
+    } else {
+      showToast('Open your browser menu and tap "Install app" or "Add to Home Screen".');
+    }
+  }
 
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredInstallPrompt = e;
     banner.hidden = false;
+    if (homeBtn && !isStandalone) homeBtn.hidden = false;
   });
 
-  btn.onclick = async () => {
-    if (deferredInstallPrompt) {
-      deferredInstallPrompt.prompt();
-      await deferredInstallPrompt.userChoice;
-      deferredInstallPrompt = null;
-      banner.hidden = true;
-    } else {
-      text.textContent = 'On iPhone Safari: tap Share (square with arrow) then "Add to Home Screen".';
-      btn.hidden = true;
-    }
-  };
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    banner.hidden = true;
+    if (homeBtn) homeBtn.hidden = true;
+    showToast('Spot Ghost Buses added to your home screen!');
+  });
 
-  // Show helpful iPhone hint if running in mobile Safari and not already standalone
-  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  btn.onclick = triggerInstall;
+  if (homeBtn) {
+    homeBtn.onclick = triggerInstall;
+  }
+
+  // Show helpful iPhone hint inside Menu if running in mobile Safari and not already standalone
   if (isIos && !isStandalone) {
     text.textContent = 'Install on iPhone: tap Share then "Add to Home Screen" for 1-tap reporting.';
     btn.textContent = 'How?';
