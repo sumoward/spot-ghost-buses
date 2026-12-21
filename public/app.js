@@ -101,7 +101,8 @@ function toDatetimeLocalValue(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function reportIncidentTime(mode, when, originalTime) {
+function reportIncidentTime(mode, when, originalReport) {
+  const originalTime = originalReport?.report_mode === mode ? originalReport.occurred_at : null;
   if (mode === 'now') return originalTime || new Date().toISOString();
   if (originalTime && when === toDatetimeLocalValue(new Date(originalTime))) return originalTime;
   const date = new Date(when);
@@ -342,7 +343,7 @@ function setReportMode(mode) {
 
   if (editingReport) {
     $('form-heading').textContent = 'Edit your saved report';
-    $('form-subtext').textContent = 'The original incident time is kept unless you choose a different time.';
+    $('form-subtext').textContent = 'Keep the original incident time or change the report mode or date.';
   }
   switchTab('report');
 }
@@ -1337,7 +1338,7 @@ function init() {
       showToast('Please choose when the ghost bus happened.', { isError: true });
       return;
     }
-    const occurred_at = reportIncidentTime(mode, when, editingReport?.occurred_at);
+    const occurred_at = reportIncidentTime(mode, when, editingReport);
     if (!occurred_at) {
       showToast('Please choose a valid date and time.', { isError: true });
       return;

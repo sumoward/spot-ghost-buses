@@ -14,9 +14,20 @@ it('preserves the exact incident time of an edited report unless the date is cha
   const original = '2026-12-20T12:34:56.789Z';
   const displayed = toDatetimeLocalValue(new Date(original));
   const changed = toDatetimeLocalValue(new Date('2026-12-20T13:10:00.000Z'));
-  expect(reportIncidentTime('now', changed, original)).toBe(original);
-  expect(reportIncidentTime('later', displayed, original)).toBe(original);
-  expect(reportIncidentTime('later', changed, original)).toBe('2026-12-20T13:10:00.000Z');
+  const live = { report_mode: 'now', occurred_at: original };
+  const earlier = { report_mode: 'later', occurred_at: original };
+  expect(reportIncidentTime('now', changed, live)).toBe(original);
+  expect(reportIncidentTime('later', displayed, earlier)).toBe(original);
+  expect(reportIncidentTime('later', changed, earlier)).toBe('2026-12-20T13:10:00.000Z');
+  expect(reportIncidentTime('later', displayed, live)).toBe(new Date(displayed).toISOString());
+});
+
+it('uses the current time when changing a failed earlier report to Now', () => {
+  const original = { report_mode: 'later', occurred_at: '2099-01-01T12:34:56.789Z' };
+  const before = Date.now();
+  const submitted = Date.parse(reportIncidentTime('now', '', original));
+  expect(submitted).toBeGreaterThanOrEqual(before);
+  expect(submitted).toBeLessThanOrEqual(Date.now());
 });
 
 it.each(['legacy-device', null])('shares device identity with an open legacy tab (previous token: %s)', async previousToken => {
