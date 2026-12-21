@@ -220,7 +220,6 @@ let dynamicStops = [];
 let routeLightningTimer = null;
 let lastLightningRoute = '';
 let lastLightningAt = 0;
-let graphRequestSeq = 0;
 
 function triggerLightningStrike() {
   const layer = $('lightning-layer');
@@ -301,9 +300,6 @@ async function handleUndo() {
     }
   }
 
-  graphRequestSeq += 1;
-  const graphCard = $('submit-graph-card');
-  if (graphCard) graphCard.hidden = true;
   myReports = myReports.filter((r) => r.local_id !== target.local_id);
   saveJson(STORAGE_KEYS.reports, myReports);
   renderMyReports();
@@ -598,30 +594,6 @@ function renderHourChart(container, byHour = []) {
     .join('');
 }
 
-async function showPostSubmitGraph(submittedRecord) {
-  const card = $('submit-graph-card');
-  if (!card) return;
-  const seq = ++graphRequestSeq;
-  try {
-    const res = await fetch('/api/stats');
-    if (!res.ok || seq !== graphRequestSeq) return;
-    const stats = await res.json();
-    if (seq !== graphRequestSeq) return;
-    renderHourChart($('submit-hour-chart'), stats.by_hour_dublin || []);
-    const total = Number(stats.total_approved_reports || 0);
-    const routeHit = submittedRecord?.route
-      ? (stats.by_route || []).find((r) => r.route === submittedRecord.route)
-      : null;
-    $('submit-graph-title').textContent = submittedRecord?.route
-      ? `Live sightings · Route ${submittedRecord.route} (${routeHit ? routeHit.count : 1} logged)`
-      : 'Live Dublin sightings by hour';
-    $('submit-graph-foot').innerHTML = `<span>${total} community report${total === 1 ? '' : 's'} total</span><span>Current hour highlighted</span>`;
-    card.hidden = false;
-  } catch {
-    // Offline — skip live graph
-  }
-}
-
 // --- Submission & Offline Outbox ---
 async function submitReport(payload) {
   if (isSubmitting) return;
@@ -666,7 +638,6 @@ async function submitReport(payload) {
 
       showToast(msg, { undoLocalId: localRecord.local_id });
       refreshPublicTally();
-      showPostSubmitGraph(localRecord);
     } else if (result.networkError) {
       showToast('Saved on your phone — queued to sync when connection returns.', {
         undoLocalId: localRecord.local_id
@@ -1087,14 +1058,6 @@ function init() {
 
   $('menu-toggle-btn').onclick = () => openMenu('report');
   $('menu-close-btn').onclick = closeMenu;
-  if ($('submit-graph-close-btn')) {
-    $('submit-graph-close-btn').onclick = () => {
-      $('submit-graph-card').hidden = true;
-    };
-  }
-  if ($('submit-graph-tally-btn')) {
-    $('submit-graph-tally-btn').onclick = () => openMenu('tally');
-  }
 
   $('quick-route').addEventListener('input', (e) => {
     const val = e.target.value;
