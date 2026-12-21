@@ -101,6 +101,13 @@ function toDatetimeLocalValue(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function reportIncidentTime(mode, when, originalTime) {
+  if (mode === 'now') return originalTime || new Date().toISOString();
+  if (originalTime && when === toDatetimeLocalValue(new Date(originalTime))) return originalTime;
+  const date = new Date(when);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -224,7 +231,7 @@ let turnstileExecuting = false;
 let isSubmitting = false;
 let syncing = false;
 let syncTimer;
-let editReportId = null;
+let editingReport = null;
 let stopSearchTimer = null;
 let dynamicStops = [];
 let routeLightningTimer = null;
@@ -333,6 +340,10 @@ function setReportMode(mode) {
     $('form-subtext').textContent = 'Enter the bus stop number and tap Ghost bus spotted — timestamp is recorded automatically. Route and extra details are optional.';
   }
 
+  if (editingReport) {
+    $('form-heading').textContent = 'Edit your saved report';
+    $('form-subtext').textContent = 'The original incident time is kept unless you choose a different time.';
+  }
   switchTab('report');
 }
 
@@ -926,10 +937,10 @@ function renderMyReports() {
     btn.onclick = () => {
       const report = myReports.find(r => r.local_id === btn.dataset.editId);
       if (!report) return;
-      editReportId = report.local_id;
+      editingReport = report;
       openMenu('report');
-      setReportMode('later');
       $('occurred-at').value = toDatetimeLocalValue(new Date(report.occurred_at));
+      setReportMode(report.report_mode);
       setRouteValue(report.route);
       $('stop-name').value = report.stop_id || report.stop_name || '';
       $('stop-name').dispatchEvent(new Event('input'));
@@ -1068,10 +1079,13 @@ function openMenu(tabName = 'report') {
 }
 
 function closeMenu() {
+  if (editingReport) {
+    editingReport = null;
+    setReportMode($('report-mode').value);
+  }
   $('menu-sheet').hidden = true;
   $('home-screen').hidden = false;
   $('menu-toggle-btn').setAttribute('aria-expanded', 'false');
-  editReportId = null;
   $('menu-toggle-btn').focus();
   updateLiveTimestamp();
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1318,19 +1332,15 @@ function init() {
       return;
     }
 
-    let occurred_at = new Date().toISOString();
-    if (mode === 'later') {
-      const rawWhen = $('occurred-at').value;
-      if (!rawWhen) {
-        showToast('Please choose when the ghost bus happened.', { isError: true });
-        return;
-      }
-      const date = new Date(rawWhen);
-      if (!Number.isFinite(date.getTime())) {
-        showToast('Please choose a valid date and time.', { isError: true });
-        return;
-      }
-      occurred_at = date.toISOString();
+    const when = $('occurred-at').value;
+    if (mode === 'later' && !when) {
+      showToast('Please choose when the ghost bus happened.', { isError: true });
+      return;
+    }
+    const occurred_at = reportIncidentTime(mode, when, editingReport?.occurred_at);
+    if (!occurred_at) {
+      showToast('Please choose a valid date and time.', { isError: true });
+      return;
     }
 
     const payload = {
@@ -1350,8 +1360,12 @@ function init() {
       $('save-usual-check').checked = false;
     }
 
-    if (await submitReport(payload, editReportId)) {
-      editReportId = null;
+    const editId = editingReport?.local_id;
+    if (await submitReport(payload, editId)) {
+      if (editId && editingReport?.local_id === editId) {
+        editingReport = null;
+        setReportMode(mode);
+      }
       $('note').value = '';
     }
   });
