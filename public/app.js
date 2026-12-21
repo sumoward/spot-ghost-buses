@@ -961,6 +961,8 @@ function init() {
 
   $('route').addEventListener('input', (e) => renderDirectionChips(e.target.value));
   $('stop-name').addEventListener('input', (e) => {
+    $('lat-coarse').value = '';
+    $('lon-coarse').value = '';
     const resolved = resolveStopInput(e.target.value);
     $('stop-id').value = resolved?.stop_id || '';
     $('quick-stop').value = resolved?.stop_id || e.target.value;
