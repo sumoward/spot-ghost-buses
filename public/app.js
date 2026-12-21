@@ -119,8 +119,10 @@ function formatTime(iso) {
 function formatReportTitle(r) {
   const stopLabel = r.stop_id && r.stop_name && !r.stop_name.startsWith('Stop ')
     ? `Stop ${r.stop_id} · ${r.stop_name}`
-    : r.stop_name || (r.stop_id ? `Stop ${r.stop_id}` : 'Unknown stop');
-  return r.route ? `Route ${r.route} · ${stopLabel}` : stopLabel;
+    : r.stop_name || (r.stop_id ? `Stop ${r.stop_id}` : '');
+  if (r.route && stopLabel) return `Route ${r.route} · ${stopLabel}`;
+  if (r.route) return `Route ${r.route}`;
+  return stopLabel || 'Ghost bus';
 }
 
 function resolveStopInput(raw) {
@@ -414,6 +416,7 @@ function renderNearbyStops(stops) {
 // --- Route & Direction Chips ---
 function setRouteValue(route) {
   $('route').value = route;
+  if ($('quick-route')) $('quick-route').value = route;
   $('route-chips').querySelectorAll('.chip').forEach((c) => {
     c.classList.toggle('active', c.dataset.route === route);
   });
@@ -466,7 +469,7 @@ function renderUsualJourney() {
   const summary = $('usual-summary');
   const clearBtn = $('clear-usual-btn');
 
-  if (usualJourney && usualJourney.stop_name) {
+  if (usualJourney && (usualJourney.route || usualJourney.stop_name)) {
     const label = formatReportTitle(usualJourney);
     heroBtn.textContent = `1-tap: Ghost bus spotted · ${label}`;
     heroBtn.hidden = false;
@@ -474,21 +477,22 @@ function renderUsualJourney() {
     clearBtn.hidden = false;
   } else {
     heroBtn.hidden = true;
-    summary.textContent = 'No usual stop saved yet. Save one to unlock the yellow 1-tap button on the home screen.';
+    summary.textContent = 'No usual journey saved yet. Save one to unlock the yellow 1-tap button on the home screen.';
     clearBtn.hidden = true;
   }
 }
 
 function saveUsualFromValues(values) {
+  const route = (values.route || '').trim().toUpperCase();
   const resolved = resolveStopInput(values.stop_name || values.stop_id);
-  if (!resolved) {
-    showToast('Enter a bus stop number first to save your usual stop.', { isError: true });
+  if (!route && !resolved) {
+    showToast('Enter a bus route or stop first to save your usual journey.', { isError: true });
     return;
   }
   usualJourney = {
-    route: (values.route || '').trim().toUpperCase(),
-    stop_id: values.stop_id || resolved.stop_id || '',
-    stop_name: resolved.stop_name,
+    route,
+    stop_id: values.stop_id || resolved?.stop_id || '',
+    stop_name: resolved?.stop_name || '',
     direction: (values.direction || '').trim()
   };
   saveJson(STORAGE_KEYS.usual, usualJourney);
@@ -823,20 +827,38 @@ async function refreshPublicTally() {
   }
 }
 
+// --- Menu drawer ---
+function openMenu(tabName = 'report') {
+  $('home-screen').hidden = true;
+  $('menu-sheet').hidden = false;
+  $('menu-toggle-btn').setAttribute('aria-expanded', 'true');
+  switchTab(tabName);
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function closeMenu() {
+  $('menu-sheet').hidden = true;
+  $('home-screen').hidden = false;
+  $('menu-toggle-btn').setAttribute('aria-expanded', 'false');
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
 // --- Network & Install Banner ---
 function updateNetStatus() {
   const pill = $('net-status');
   if (navigator.onLine) {
     pill.textContent = 'Online';
     pill.classList.remove('offline');
+    pill.hidden = true;
     if (!turnstileSiteKey) {
       initTurnstile().then(() => syncOutbox({ silent: true }));
     } else {
       syncOutbox({ silent: true });
     }
   } else {
-    pill.textContent = 'Offline (saving locally)';
+    pill.textContent = 'Offline';
     pill.classList.add('offline');
+    pill.hidden = false;
   }
 }
 
@@ -889,12 +911,21 @@ function init() {
 
   if (usualJourney) {
     if (usualJourney.route) setRouteValue(usualJourney.route);
-    $('stop-name').value = usualJourney.stop_name;
+    $('stop-name').value = usualJourney.stop_name || '';
     $('stop-id').value = usualJourney.stop_id || '';
     $('direction').value = usualJourney.direction || '';
-    $('quick-stop').value = usualJourney.stop_id || usualJourney.stop_name;
+    $('quick-stop').value = usualJourney.stop_id || usualJourney.stop_name || '';
     renderQuickStopHint($('quick-stop').value);
   }
+
+  $('menu-toggle-btn').onclick = () => openMenu('report');
+  $('menu-close-btn').onclick = closeMenu;
+
+  $('quick-route').addEventListener('input', (e) => {
+    const val = e.target.value;
+    $('route').value = val;
+    renderDirectionChips(val);
+  });
 
   $('quick-stop').addEventListener('input', (e) => {
     $('lat-coarse').value = '';
@@ -909,20 +940,21 @@ function init() {
 
   $('quick-spot-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const route = $('quick-route').value.trim().toUpperCase();
     const resolved = resolveStopInput($('quick-stop').value);
-    if (!resolved) {
-      showToast('Enter a bus stop number (for example 2825).', { isError: true });
-      $('quick-stop').focus();
+    if (!route && !resolved) {
+      showToast('Enter a bus route number (e.g. 14) or a bus stop.', { isError: true });
+      $('quick-route').focus();
       return;
     }
 
-    const stopId = $('stop-id').value || resolved.stop_id;
-    const stopName = $('stop-name').value.trim() || resolved.stop_name;
+    const stopId = resolved ? ($('stop-id').value || resolved.stop_id) : null;
+    const stopName = resolved ? ($('stop-name').value.trim() || resolved.stop_name) : '';
 
     await submitReport({
       report_mode: 'now',
       occurred_at: new Date().toISOString(),
-      route: '',
+      route,
       stop_id: stopId,
       stop_name: stopName,
       direction: '',
@@ -934,10 +966,6 @@ function init() {
     });
   });
 
-  $('hero-later-btn').onclick = () => {
-    $('extra-details').open = true;
-    setReportMode('now', { scrollToForm: true });
-  };
   $('mode-now-btn').onclick = () => setReportMode('now');
   $('mode-later-btn').onclick = () => setReportMode('later');
 
@@ -948,7 +976,7 @@ function init() {
       occurred_at: new Date().toISOString(),
       route: usualJourney.route || '',
       stop_id: usualJourney.stop_id || null,
-      stop_name: usualJourney.stop_name,
+      stop_name: usualJourney.stop_name || '',
       direction: usualJourney.direction || '',
       behaviour: 'disappeared',
       note: '',
@@ -959,7 +987,10 @@ function init() {
   $('gps-btn').onclick = () => requestLocation();
   $('undo-btn').onclick = handleUndo;
 
-  $('route').addEventListener('input', (e) => renderDirectionChips(e.target.value));
+  $('route').addEventListener('input', (e) => {
+    $('quick-route').value = e.target.value;
+    renderDirectionChips(e.target.value);
+  });
   $('stop-name').addEventListener('input', (e) => {
     $('lat-coarse').value = '';
     $('lon-coarse').value = '';
@@ -992,9 +1023,9 @@ function init() {
     const route = $('route').value.trim().toUpperCase();
     const resolved = resolveStopInput($('stop-name').value);
 
-    if (!resolved) {
-      showToast('Please enter a bus stop number or stop name.', { isError: true });
-      $('stop-name').focus();
+    if (!route && !resolved) {
+      showToast('Please enter a bus route number or bus stop.', { isError: true });
+      $('route').focus();
       return;
     }
 
@@ -1012,8 +1043,8 @@ function init() {
       report_mode: mode,
       occurred_at,
       route,
-      stop_id: $('stop-id').value || resolved.stop_id || null,
-      stop_name: resolved.stop_name,
+      stop_id: resolved ? ($('stop-id').value || resolved.stop_id || null) : null,
+      stop_name: resolved ? resolved.stop_name : '',
       direction: $('direction').value.trim(),
       behaviour: $('behaviour').value,
       note: $('note').value.trim(),
@@ -1095,9 +1126,10 @@ function init() {
   // Deep-link shortcut support (?mode=now or ?mode=later)
   const params = new URLSearchParams(window.location.search);
   if (params.get('mode') === 'later') {
-    setReportMode('later', { scrollToForm: true });
+    openMenu('report');
+    setReportMode('later');
   } else if (params.get('mode') === 'now') {
-    setReportMode('now', { scrollToForm: true, autoGps: true });
+    requestLocation({ fillQuickInput: true });
   }
 
   if ('serviceWorker' in navigator) {
