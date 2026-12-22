@@ -220,13 +220,114 @@ function resolveStopInput(raw) {
 }
 
 function hideStopSuggestions() {
-  for (const id of ['quick-stop-suggestions', 'stop-suggestions']) {
+  for (const id of ['quick-stop-suggestions', 'stop-suggestions', 'quick-route-suggestions', 'route-suggestions']) {
     const el = $(id);
     if (el) {
       el.hidden = true;
       el.replaceChildren();
     }
   }
+}
+
+async function ensureCanonicalRoutesLoaded() {
+  if (canonicalRoutes.length > 0) return canonicalRoutes;
+  if (routesLoadPromise) return routesLoadPromise;
+  if (!navigator.onLine) return SEED_ROUTES;
+  routesLoadPromise = fetch('/api/routes', { signal: timeoutSignal(8000) })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (Array.isArray(data?.routes) && data.routes.length > 0) {
+        canonicalRoutes = data.routes;
+        return canonicalRoutes;
+      }
+      return SEED_ROUTES;
+    })
+    .catch(() => SEED_ROUTES)
+    .finally(() => {
+      routesLoadPromise = null;
+    });
+  return routesLoadPromise;
+}
+
+function getRoutePool() {
+  return canonicalRoutes.length > 0 ? canonicalRoutes : SEED_ROUTES;
+}
+
+function filterCanonicalRoutes(raw, limit = 12) {
+  const q = String(raw || '').trim().toUpperCase();
+  const pool = getRoutePool();
+  if (!q) return pool.slice(0, limit);
+  const exact = [];
+  const starts = [];
+  const contains = [];
+  for (const r of pool) {
+    const code = String(r.route || '').toUpperCase();
+    const name = String(r.name || '').toUpperCase();
+    if (code === q) exact.push(r);
+    else if (code.startsWith(q)) starts.push(r);
+    else if (code.includes(q) || name.includes(q)) contains.push(r);
+  }
+  return [...exact, ...starts, ...contains].slice(0, limit);
+}
+
+function selectCanonicalRoute(routeObj, { strike = true } = {}) {
+  const code = String(routeObj?.route || routeObj || '').trim().toUpperCase();
+  if (!code) return;
+  const prev = $('route')?.value?.trim().toUpperCase() || '';
+  setRouteValue(code);
+  if (prev !== code && $('direction')) $('direction').value = '';
+  hideStopSuggestions();
+  if (strike && code !== lastLightningRoute) {
+    lastLightningRoute = code;
+    triggerLightningStrike();
+  }
+}
+
+function renderRouteSuggestions(containerId, routes) {
+  const el = $(containerId);
+  if (!el) return;
+  el.replaceChildren();
+  if (!Array.isArray(routes) || routes.length === 0) {
+    el.hidden = true;
+    return;
+  }
+  for (const r of routes.slice(0, 10)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'stop-suggestion-btn';
+    btn.setAttribute('role', 'option');
+    const title = document.createElement('span');
+    const codeSpan = document.createElement('span');
+    codeSpan.className = 'stop-suggestion-code';
+    codeSpan.textContent = r.route;
+    title.appendChild(codeSpan);
+    if (r.name) title.appendChild(document.createTextNode(r.name));
+    btn.appendChild(title);
+    btn.onmousedown = (e) => {
+      e.preventDefault();
+      selectCanonicalRoute(r);
+    };
+    btn.onclick = () => selectCanonicalRoute(r);
+    el.appendChild(btn);
+  }
+  el.hidden = false;
+}
+
+async function resolveCanonicalRouteClient(raw) {
+  const norm = normalizeRouteInput(raw);
+  if (!norm) return { ok: true, route: '' };
+  if (!isValidRoute(norm)) {
+    return { ok: false, error: 'Enter a valid Dublin bus route (for example 14, 39A, C1, or S6).' };
+  }
+  const pool = await ensureCanonicalRoutesLoaded();
+  if (canonicalRoutes.length > 0) {
+    const match = pool.find((r) => String(r.route || '').toUpperCase() === norm);
+    if (!match) {
+      return { ok: false, error: 'Choose a valid Dublin bus route from the canonical route list (for example 14, 39A, C1, or S6).' };
+    }
+    return { ok: true, route: String(match.route).toUpperCase() };
+  }
+  return { ok: true, route: norm };
 }
 
 function selectCanonicalStop(stop) {
@@ -431,6 +532,8 @@ let syncTimer;
 let editingReport = null;
 let stopSearchTimer = null;
 let dynamicStops = [];
+let canonicalRoutes = [];
+let routesLoadPromise = null;
 let routeLightningTimer = null;
 let lastLightningRoute = '';
 let lastLightningAt = 0;
@@ -1452,6 +1555,83 @@ function init() {
     infoModal.addEventListener('close', () => $('info-btn').focus());
   }
 
+  // Canonical Bus Routes Browser Modal
+  const routesModal = $('routes-modal');
+  let routesModalTimer = null;
+
+  function closeRoutesModal() {
+    if (!routesModal) return;
+    if (typeof routesModal.close === 'function') routesModal.close();
+    else routesModal.removeAttribute('open');
+  }
+
+  function renderRoutesModalList(routes) {
+    const listEl = $('routes-modal-list');
+    if (!listEl) return;
+    listEl.replaceChildren();
+    if (!Array.isArray(routes) || routes.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = 'No matching Dublin bus routes found. Try a route number like 14, 39A, C1, or S6.';
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const r of routes) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'stop-suggestion-btn';
+      btn.setAttribute('role', 'option');
+      const title = document.createElement('span');
+      const codeSpan = document.createElement('span');
+      codeSpan.className = 'stop-suggestion-code';
+      codeSpan.textContent = r.route;
+      title.appendChild(codeSpan);
+      if (r.name) title.appendChild(document.createTextNode(r.name));
+      btn.appendChild(title);
+      btn.onclick = () => {
+        selectCanonicalRoute(r);
+        closeRoutesModal();
+      };
+      listEl.appendChild(btn);
+    }
+  }
+
+  async function loadRoutesModal(query = '') {
+    renderRoutesModalList(filterCanonicalRoutes(query, 60));
+    await ensureCanonicalRoutesLoaded();
+    renderRoutesModalList(filterCanonicalRoutes(query, 60));
+  }
+
+  function openRoutesModal() {
+    if (!routesModal) return;
+    hideStopSuggestions();
+    const searchInput = $('routes-modal-search');
+    if (searchInput) searchInput.value = '';
+    if (!routesModal.open) {
+      if (typeof routesModal.showModal === 'function') routesModal.showModal();
+      else routesModal.setAttribute('open', '');
+    }
+    void loadRoutesModal('');
+    if (searchInput) searchInput.focus();
+  }
+
+  if ($('quick-routes-list-btn')) $('quick-routes-list-btn').onclick = openRoutesModal;
+  if ($('routes-list-btn')) $('routes-list-btn').onclick = openRoutesModal;
+  if ($('routes-modal-close-btn')) $('routes-modal-close-btn').onclick = closeRoutesModal;
+  if ($('routes-modal-search')) {
+    $('routes-modal-search').addEventListener('input', (e) => {
+      if (routesModalTimer) clearTimeout(routesModalTimer);
+      routesModalTimer = setTimeout(() => void loadRoutesModal(e.target.value), 100);
+    });
+  }
+  if (routesModal) {
+    routesModal.addEventListener('click', (e) => {
+      if (e.target === routesModal && (e.clientX < routesModal.getBoundingClientRect().left ||
+          e.clientX > routesModal.getBoundingClientRect().right || e.clientY < routesModal.getBoundingClientRect().top ||
+          e.clientY > routesModal.getBoundingClientRect().bottom)) closeRoutesModal();
+    });
+  }
+
   // Canonical Bus Stops Browser Modal
   const stopsModal = $('stops-modal');
   let stopsModalRoute = '';
@@ -1573,6 +1753,13 @@ function init() {
     });
   }
 
+  $('quick-route').addEventListener('focus', async (e) => {
+    renderRouteSuggestions('quick-route-suggestions', filterCanonicalRoutes(e.target.value, 10));
+    await ensureCanonicalRoutesLoaded();
+    if (document.activeElement === $('quick-route')) {
+      renderRouteSuggestions('quick-route-suggestions', filterCanonicalRoutes(e.target.value, 10));
+    }
+  });
   $('quick-route').addEventListener('input', (e) => {
     const val = e.target.value;
     const prevRoute = $('route').value.trim().toUpperCase();
@@ -1580,6 +1767,8 @@ function init() {
     $('route').value = val;
     if (prevRoute !== nextRoute) $('direction').value = '';
     renderDirectionChips(val);
+    renderRouteSuggestions('quick-route-suggestions', filterCanonicalRoutes(val, 10));
+    void ensureCanonicalRoutesLoaded();
 
     if (routeLightningTimer) clearTimeout(routeLightningTimer);
     if (isValidRoute(normalizeRouteInput(nextRoute)) && nextRoute !== lastLightningRoute) {
@@ -1591,6 +1780,7 @@ function init() {
       lastLightningRoute = '';
     }
   });
+  $('quick-route').addEventListener('blur', () => setTimeout(hideStopSuggestions, 150));
 
   $('quick-stop').addEventListener('focus', (e) => {
     scheduleStopSearch(e.target.value, 'quick-stop-suggestions');
@@ -1609,12 +1799,13 @@ function init() {
   $('quick-spot-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     hideStopSuggestions();
-    const route = normalizeRouteInput($('quick-route').value);
-    if (route && !isValidRoute(route)) {
-      showToast('Enter a valid Dublin bus route (for example 14, 39A, C1, or S6).', { isError: true });
+    const routeCheck = await resolveCanonicalRouteClient($('quick-route').value);
+    if (!routeCheck.ok) {
+      showToast(routeCheck.error, { isError: true });
       $('quick-route').focus();
       return;
     }
+    const route = routeCheck.route;
 
     const rawStop = $('quick-stop').value.trim();
     if (!route && !rawStop) {
@@ -1669,6 +1860,13 @@ function init() {
   $('gps-btn').onclick = toggleGps;
   $('undo-btn').onclick = handleUndo;
 
+  $('route').addEventListener('focus', async (e) => {
+    renderRouteSuggestions('route-suggestions', filterCanonicalRoutes(e.target.value, 10));
+    await ensureCanonicalRoutesLoaded();
+    if (document.activeElement === $('route')) {
+      renderRouteSuggestions('route-suggestions', filterCanonicalRoutes(e.target.value, 10));
+    }
+  });
   $('route').addEventListener('input', (e) => {
     const val = e.target.value;
     const prevRoute = $('quick-route').value.trim().toUpperCase();
@@ -1676,7 +1874,10 @@ function init() {
     $('quick-route').value = val;
     if (prevRoute !== nextRoute) $('direction').value = '';
     renderDirectionChips(val);
+    renderRouteSuggestions('route-suggestions', filterCanonicalRoutes(val, 10));
+    void ensureCanonicalRoutesLoaded();
   });
+  $('route').addEventListener('blur', () => setTimeout(hideStopSuggestions, 150));
   $('stop-name').addEventListener('focus', (e) => {
     scheduleStopSearch(e.target.value, 'stop-suggestions');
   });
@@ -1710,12 +1911,13 @@ function init() {
     e.preventDefault();
     hideStopSuggestions();
     const mode = $('report-mode').value;
-    const route = normalizeRouteInput($('route').value);
-    if (route && !isValidRoute(route)) {
-      showToast('Enter a valid Dublin bus route (for example 14, 39A, C1, or S6).', { isError: true });
+    const routeCheck = await resolveCanonicalRouteClient($('route').value);
+    if (!routeCheck.ok) {
+      showToast(routeCheck.error, { isError: true });
       $('route').focus();
       return;
     }
+    const route = routeCheck.route;
 
     const rawStop = $('stop-name').value.trim();
     if (!route && !rawStop) {

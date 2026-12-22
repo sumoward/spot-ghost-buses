@@ -238,6 +238,33 @@ async function findNearbyStopsInDb(env, lat, lon, limit = 5, maxMeters = 5000) {
   return findNearbyStops(lat, lon, DUBLIN_STOPS, limit, maxMeters);
 }
 
+async function resolveCanonicalRoute(env, route) {
+  const code = String(route || '').trim().toUpperCase();
+  if (!code) return { enforced: false, route: null };
+
+  if (env?.DB) {
+    try {
+      const hasCatalog = await env.DB.prepare('SELECT 1 AS ok FROM routes LIMIT 1').first();
+      if (hasCatalog?.ok) {
+        const row = await env.DB.prepare(
+          'SELECT route_short_name FROM routes WHERE upper(route_short_name) = ? LIMIT 1'
+        )
+          .bind(code)
+          .first();
+        if (row?.route_short_name) {
+          return { enforced: true, route: String(row.route_short_name).toUpperCase() };
+        }
+        return { enforced: true, route: null };
+      }
+    } catch {
+      // Fall back to seed routes if table is unavailable
+    }
+  }
+
+  const seed = DUBLIN_ROUTES.find((r) => r.route.toUpperCase() === code);
+  return { enforced: false, route: seed ? seed.route.toUpperCase() : null };
+}
+
 async function resolveCanonicalStop(env, stopId, stopName) {
   const code = String(stopId || '').trim();
   const name = String(stopName || '').trim();
@@ -350,6 +377,22 @@ async function handleCreateReport(request, env, rawPayload) {
   }
 
   const report = validation.value;
+
+  // Validate & canonicalize route against the official NTA/TFI GTFS route list when populated
+  if (report.route) {
+    const resolvedRoute = await resolveCanonicalRoute(env, report.route);
+    if (resolvedRoute.route) {
+      report.route = resolvedRoute.route;
+    } else if (resolvedRoute.enforced) {
+      return json(
+        {
+          ok: false,
+          error: 'Choose a valid Dublin bus route from the canonical route list (for example 14, 39A, C1, or S6).'
+        },
+        400
+      );
+    }
+  }
 
   // Validate & canonicalize stop against the official NTA/TFI GTFS stop list when populated
   if (report.stop_id || report.stop_name) {

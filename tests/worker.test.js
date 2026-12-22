@@ -529,5 +529,20 @@ describe('Cloudflare Worker API', () => {
     expect(byRoute.ok).toBe(true);
     expect(byRoute.stops.length).toBe(1);
     expect(byRoute.stops[0].stop_code).toBe('2825');
+
+    // Enforces canonical D1 routes table when populated
+    await env.DB.prepare(
+      `INSERT INTO routes (route_short_name, route_long_name, feed_version)
+       VALUES ('14', 'Dundrum - Beaumont', 'test-gtfs')`
+    ).run();
+    const nonCanonicalRoute = await worker.fetch(
+      new Request('https://spotghostbuses.com/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ route: '999Z', stop_name: '2825', behaviour: 'disappeared' })
+      }),
+      env
+    );
+    expect(nonCanonicalRoute.status).toBe(400);
   });
 });

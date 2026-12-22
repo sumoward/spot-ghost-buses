@@ -44,14 +44,20 @@
       <form class="quick-spot" id="quick-spot-form" novalidate>
         <div class="quick-fields-grid">
           <div class="quick-field">
-            <label for="quick-route" class="quick-spot-label">Bus route</label>
-            <input
-              id="quick-route"
-              name="quick_route"
-              class="quick-stop-input"
-              placeholder="e.g. 14, C1"
-              autocomplete="off"
-            >
+            <div class="quick-spot-row">
+              <label for="quick-route" class="quick-spot-label">Bus route</label>
+              <button type="button" class="quick-gps-link" id="quick-routes-list-btn" title="Browse canonical Dublin bus routes">List</button>
+            </div>
+            <div class="stop-picker">
+              <input
+                id="quick-route"
+                name="quick_route"
+                class="quick-stop-input"
+                placeholder="e.g. 14, C1"
+                autocomplete="off"
+              >
+              <div class="stop-suggestions" id="quick-route-suggestions" role="listbox" aria-label="Matching Dublin bus routes" hidden></div>
+            </div>
           </div>
 
           <div class="quick-field">
@@ -113,6 +119,19 @@
       <p>A <strong>ghost bus</strong> is a bus shown as approaching or due on the TFI Live app or a real-time stop display that counts down and then vanishes — or never turns up at all.</p>
       <p class="muted">Spot Ghost Buses lets Dublin commuters log sightings in seconds with no account required. Community reports are published as open evidence (separate from official NTA cancellation figures).</p>
       <button type="button" class="btn btn-primary btn-small" id="info-ok-btn" style="width:100%; margin-top:8px;">Got it</button>
+    </div>
+  </dialog>
+
+  <dialog class="info-modal-backdrop" id="routes-modal" aria-labelledby="routes-modal-title">
+    <div class="info-modal-card stops-modal-card">
+      <div class="info-modal-head">
+        <h2 id="routes-modal-title">Dublin bus routes</h2>
+        <button type="button" class="quick-gps-link" id="routes-modal-close-btn" aria-label="Close">×</button>
+      </div>
+      <div class="stops-modal-controls">
+        <input id="routes-modal-search" class="stops-modal-search" placeholder="Search route or destination (e.g. 14, C1, Dundrum)" autocomplete="off">
+      </div>
+      <div class="stops-modal-list" id="routes-modal-list" role="listbox" aria-label="Canonical Dublin bus routes"></div>
     </div>
   </dialog>
 
@@ -198,8 +217,14 @@
             </div>
 
             <div class="field">
-              <label for="route">Bus route</label>
-              <input id="route" name="route" placeholder="e.g. 14, 15, 39A, C1" autocomplete="off">
+              <div class="quick-spot-row" style="margin-bottom:6px;">
+                <label for="route" style="margin-bottom:0;">Bus route</label>
+                <button type="button" class="quick-gps-link" id="routes-list-btn">Browse routes</button>
+              </div>
+              <div class="stop-picker">
+                <input id="route" name="route" placeholder="e.g. 14, 15, 39A, C1" autocomplete="off">
+                <div class="stop-suggestions" id="route-suggestions" role="listbox" aria-label="Matching Dublin bus routes" hidden></div>
+              </div>
               <div class="chip-row" id="route-chips" aria-label="Common Dublin routes"></div>
             </div>
 
