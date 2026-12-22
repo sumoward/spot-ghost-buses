@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.spotghostbuses.twa",
+      "sha256_cert_fingerprints": [
+        "27:C2:C6:68:FF:C2:D7:3A:4A:FC:DD:B9:9D:23:06:D1:D1:54:CC:AD:BC:FD:FA:DE:8B:55:08:7F:DA:12:14:DB"
+      ]
+    }
+  }
+]
