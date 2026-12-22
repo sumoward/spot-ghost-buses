@@ -151,15 +151,43 @@ async function getRouteCatalogue(env) {
   return { feed_version: FEED_VERSION, routes: DUBLIN_ROUTES };
 }
 
-async function searchStopsInDb(env, query, limit = 10) {
+async function searchStopsInDb(env, query, limit = 15, route = '') {
   const q = String(query || '').trim();
+  const normRoute = String(route || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const safeLimit = Math.min(50, Math.max(1, Number(limit) || 15));
   if (env?.DB) {
     try {
-      if (!q) {
+      if (!q && !normRoute) {
         const { results } = await env.DB.prepare(
           'SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint FROM stops ORDER BY stop_name ASC LIMIT ?'
         )
-          .bind(limit)
+          .bind(safeLimit)
+          .all();
+        if (results && results.length > 0) return results.map(mapStopRow);
+      } else if (!q && normRoute) {
+        const routeNeedle = `,${normRoute},`;
+        const { results } = await env.DB.prepare(
+          `SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint
+           FROM stops
+           WHERE instr(',' || upper(coalesce(routes_hint, '')) || ',', ?) > 0
+           ORDER BY CAST(stop_code AS INTEGER) ASC, stop_name ASC
+           LIMIT ?`
+        )
+          .bind(routeNeedle, safeLimit)
+          .all();
+        if (results && results.length > 0) return results.map(mapStopRow);
+      } else if (q && normRoute) {
+        const term = q.toLowerCase();
+        const routeNeedle = `,${normRoute},`;
+        const { results } = await env.DB.prepare(
+          `SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint
+           FROM stops
+           WHERE instr(',' || upper(coalesce(routes_hint, '')) || ',', ?) > 0
+             AND (instr(lower(stop_code), ?) OR instr(lower(stop_id), ?) OR instr(lower(stop_name), ?))
+           ORDER BY CASE WHEN lower(stop_code) = ? OR lower(stop_id) = ? THEN 0 ELSE 1 END, stop_name ASC
+           LIMIT ?`
+        )
+          .bind(routeNeedle, term, term, term, term, term, safeLimit)
           .all();
         if (results && results.length > 0) return results.map(mapStopRow);
       } else {
@@ -171,7 +199,7 @@ async function searchStopsInDb(env, query, limit = 10) {
            ORDER BY CASE WHEN lower(stop_code) = ? OR lower(stop_id) = ? THEN 0 ELSE 1 END, stop_name ASC
            LIMIT ?`
         )
-          .bind(term, term, term, term, term, term, limit)
+          .bind(term, term, term, term, term, term, safeLimit)
           .all();
         if (results && results.length > 0) return results.map(mapStopRow);
       }
@@ -179,7 +207,10 @@ async function searchStopsInDb(env, query, limit = 10) {
       // Fall back to built-in seed catalog if table not populated
     }
   }
-  return searchStops(q, DUBLIN_STOPS, limit);
+  const pool = normRoute
+    ? DUBLIN_STOPS.filter((s) => Array.isArray(s.routes) && s.routes.includes(normRoute))
+    : DUBLIN_STOPS;
+  return searchStops(q, pool.length ? pool : DUBLIN_STOPS, safeLimit);
 }
 
 async function findNearbyStopsInDb(env, lat, lon, limit = 5, maxMeters = 5000) {
@@ -916,8 +947,11 @@ export default {
 
     if (pathname === '/api/stops/search' && request.method === 'GET') {
       const q = url.searchParams.get('q') || '';
+      const route = url.searchParams.get('route') || '';
+      const rawLimit = url.searchParams.get('limit');
+      const limit = rawLimit ? Math.min(50, Math.max(1, Number(rawLimit) || 15)) : 15;
       if (q.length > 120) return json({ ok: false, error: 'Stop search must be 120 characters or fewer.' }, 400);
-      const stops = await searchStopsInDb(env, q, 10);
+      const stops = await searchStopsInDb(env, q, limit, route);
       return json({ ok: true, stops });
     }
 

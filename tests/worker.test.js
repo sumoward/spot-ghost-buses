@@ -521,5 +521,13 @@ describe('Cloudflare Worker API', () => {
     const goodJson = await good.json();
     expect(goodJson.report.stop_id).toBe('2825');
     expect(goodJson.report.stop_name).toBe('Ballinteer (Broadford Rd)');
+
+    // Route-filtered canonical stop search
+    const byRoute = await (
+      await worker.fetch(new Request('https://spotghostbuses.com/api/stops/search?route=14&limit=20'), env)
+    ).json();
+    expect(byRoute.ok).toBe(true);
+    expect(byRoute.stops.length).toBe(1);
+    expect(byRoute.stops[0].stop_code).toBe('2825');
   });
 });

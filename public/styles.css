@@ -217,6 +217,12 @@ a:focus-visible {
   gap: 6px;
 }
 
+.quick-stop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .quick-spot-label {
   color: var(--ink);
   font-weight: 700;
@@ -341,6 +347,47 @@ a:focus-visible {
   font-size: 0.74rem;
   color: var(--muted);
   font-weight: 600;
+}
+
+/* Canonical Bus Stops Browser Modal */
+.stops-modal-card {
+  display: flex;
+  flex-direction: column;
+  max-height: min(78vh, 580px);
+  gap: 10px;
+}
+
+.stops-modal-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stops-modal-search {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-input);
+  color: var(--amber-soft);
+  font-size: 0.96rem;
+}
+
+.stops-modal-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stops-modal-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
 }
 
 .quick-timestamp {

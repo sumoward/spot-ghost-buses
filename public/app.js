@@ -281,37 +281,45 @@ function renderStopSuggestions(containerId, stops) {
   el.hidden = false;
 }
 
-function filterLocalStops(raw) {
+function activeRouteFilter() {
+  const raw = ($('route')?.value || $('quick-route')?.value || '').trim();
+  const norm = normalizeRouteInput(raw);
+  return isValidRoute(norm) ? norm : '';
+}
+
+function filterLocalStops(raw, route = '') {
   const q = String(raw || '').trim().toLowerCase();
-  if (!q) return [];
   const seen = new Set();
   const out = [];
   for (const s of [...dynamicStops, ...SEED_STOPS]) {
     const code = String(s.stop_code || s.stop_id || '');
     if (seen.has(code)) continue;
+    if (route && (!Array.isArray(s.routes) || !s.routes.includes(route))) continue;
     const name = String(s.stop_name || '').toLowerCase();
-    if (code.toLowerCase().includes(q) || name.includes(q)) {
+    if (!q || code.toLowerCase().includes(q) || name.includes(q)) {
       seen.add(code);
       out.push(s);
     }
   }
-  return out.slice(0, 8);
+  return out.slice(0, 12);
 }
 
 function scheduleStopSearch(raw, suggestionBoxId = null) {
   const q = String(raw || '').trim();
+  const route = activeRouteFilter();
   if (stopSearchTimer) clearTimeout(stopSearchTimer);
-  if (!q) {
-    hideStopSuggestions();
-    return;
-  }
   if (suggestionBoxId) {
-    renderStopSuggestions(suggestionBoxId, filterLocalStops(q));
+    const local = filterLocalStops(q, route);
+    renderStopSuggestions(suggestionBoxId, local.length ? local : filterLocalStops(q));
   }
-  if (q.length < 2 || !navigator.onLine) return;
+  if (!navigator.onLine) return;
+  if (!q && !route) return;
   stopSearchTimer = setTimeout(async () => {
     try {
-      const res = await fetch(`/api/stops/search?q=${encodeURIComponent(q)}&limit=8`, {
+      const params = new URLSearchParams({ limit: '15' });
+      if (q) params.set('q', q);
+      if (route) params.set('route', route);
+      const res = await fetch(`/api/stops/search?${params.toString()}`, {
         signal: timeoutSignal(8000)
       });
       if (!res.ok) return;
@@ -326,7 +334,7 @@ function scheduleStopSearch(raw, suggestionBoxId = null) {
     } catch {
       // Offline or transient error — keep seed stops
     }
-  }, 180);
+  }, q ? 180 : 40);
 }
 
 async function resolveCanonicalStopClient(raw) {
@@ -1444,6 +1452,127 @@ function init() {
     infoModal.addEventListener('close', () => $('info-btn').focus());
   }
 
+  // Canonical Bus Stops Browser Modal
+  const stopsModal = $('stops-modal');
+  let stopsModalRoute = '';
+  let stopsModalTimer = null;
+
+  function closeStopsModal() {
+    if (!stopsModal) return;
+    if (typeof stopsModal.close === 'function') stopsModal.close();
+    else stopsModal.removeAttribute('open');
+  }
+
+  function renderStopsModalList(stops) {
+    const listEl = $('stops-modal-list');
+    if (!listEl) return;
+    listEl.replaceChildren();
+    if (!Array.isArray(stops) || stops.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = 'No matching Dublin bus stops found. Try a stop number (e.g. 2825) or street name.';
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const s of stops) {
+      const code = String(s.stop_code || s.stop_id || '');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'stop-suggestion-btn';
+      btn.setAttribute('role', 'option');
+      const title = document.createElement('span');
+      if (code) {
+        const codeSpan = document.createElement('span');
+        codeSpan.className = 'stop-suggestion-code';
+        codeSpan.textContent = code;
+        title.appendChild(codeSpan);
+      }
+      title.appendChild(document.createTextNode(s.stop_name || `Stop ${code}`));
+      btn.appendChild(title);
+      if (Array.isArray(s.routes) && s.routes.length > 0) {
+        const routesEl = document.createElement('span');
+        routesEl.className = 'stop-suggestion-routes';
+        routesEl.textContent = `Routes: ${s.routes.slice(0, 8).join(', ')}`;
+        btn.appendChild(routesEl);
+      }
+      btn.onclick = () => {
+        selectCanonicalStop(s);
+        closeStopsModal();
+      };
+      listEl.appendChild(btn);
+    }
+  }
+
+  async function loadStopsModal(query = '') {
+    const q = String(query || '').trim();
+    const filterRow = $('stops-modal-filter-row');
+    const filterLabel = $('stops-modal-filter-label');
+    if (filterRow && filterLabel) {
+      if (stopsModalRoute) {
+        filterLabel.textContent = `Showing canonical stops for Route ${stopsModalRoute}`;
+        filterRow.hidden = false;
+      } else {
+        filterRow.hidden = true;
+      }
+    }
+    const local = filterLocalStops(q, stopsModalRoute);
+    renderStopsModalList(local.length ? local : filterLocalStops(q));
+    if (!navigator.onLine) return;
+    try {
+      const params = new URLSearchParams({ limit: '50' });
+      if (q) params.set('q', q);
+      if (stopsModalRoute) params.set('route', stopsModalRoute);
+      const res = await fetch(`/api/stops/search?${params.toString()}`, {
+        signal: timeoutSignal(8000)
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.stops)) {
+        if (data.stops.length) dynamicStops = data.stops;
+        renderStopsModalList(data.stops);
+      }
+    } catch {
+      // Keep local list if offline
+    }
+  }
+
+  function openStopsModal() {
+    if (!stopsModal) return;
+    hideStopSuggestions();
+    stopsModalRoute = activeRouteFilter();
+    const searchInput = $('stops-modal-search');
+    if (searchInput) searchInput.value = '';
+    if (!stopsModal.open) {
+      if (typeof stopsModal.showModal === 'function') stopsModal.showModal();
+      else stopsModal.setAttribute('open', '');
+    }
+    void loadStopsModal('');
+    if (searchInput) searchInput.focus();
+  }
+
+  if ($('quick-stops-list-btn')) $('quick-stops-list-btn').onclick = openStopsModal;
+  if ($('stops-list-btn')) $('stops-list-btn').onclick = openStopsModal;
+  if ($('stops-modal-close-btn')) $('stops-modal-close-btn').onclick = closeStopsModal;
+  if ($('stops-modal-all-btn')) {
+    $('stops-modal-all-btn').onclick = () => {
+      stopsModalRoute = '';
+      void loadStopsModal($('stops-modal-search')?.value || '');
+    };
+  }
+  if ($('stops-modal-search')) {
+    $('stops-modal-search').addEventListener('input', (e) => {
+      if (stopsModalTimer) clearTimeout(stopsModalTimer);
+      stopsModalTimer = setTimeout(() => void loadStopsModal(e.target.value), 160);
+    });
+  }
+  if (stopsModal) {
+    stopsModal.addEventListener('click', (e) => {
+      if (e.target === stopsModal && (e.clientX < stopsModal.getBoundingClientRect().left ||
+          e.clientX > stopsModal.getBoundingClientRect().right || e.clientY < stopsModal.getBoundingClientRect().top ||
+          e.clientY > stopsModal.getBoundingClientRect().bottom)) closeStopsModal();
+    });
+  }
+
   $('quick-route').addEventListener('input', (e) => {
     const val = e.target.value;
     const prevRoute = $('route').value.trim().toUpperCase();
@@ -1463,6 +1592,9 @@ function init() {
     }
   });
 
+  $('quick-stop').addEventListener('focus', (e) => {
+    scheduleStopSearch(e.target.value, 'quick-stop-suggestions');
+  });
   $('quick-stop').addEventListener('input', (e) => {
     renderQuickStopHint(e.target.value);
     const resolved = resolveStopInput(e.target.value);
@@ -1544,6 +1676,9 @@ function init() {
     $('quick-route').value = val;
     if (prevRoute !== nextRoute) $('direction').value = '';
     renderDirectionChips(val);
+  });
+  $('stop-name').addEventListener('focus', (e) => {
+    scheduleStopSearch(e.target.value, 'stop-suggestions');
   });
   $('stop-name').addEventListener('input', (e) => {
     const resolved = resolveStopInput(e.target.value);

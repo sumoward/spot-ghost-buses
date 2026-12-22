@@ -57,10 +57,13 @@
           <div class="quick-field">
             <div class="quick-spot-row">
               <label for="quick-stop" class="quick-spot-label">Stop <span class="quick-optional">(opt.)</span></label>
-              <button type="button" class="quick-gps-link" id="quick-gps-btn" aria-pressed="false" title="Suggest a nearby stop without sharing location">
-                <svg class="gps-icon" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
-                <span class="gps-btn-text">GPS</span>
-              </button>
+              <div class="quick-stop-actions">
+                <button type="button" class="quick-gps-link" id="quick-stops-list-btn" title="Browse canonical Dublin bus stops">List</button>
+                <button type="button" class="quick-gps-link" id="quick-gps-btn" aria-pressed="false" title="Suggest a nearby stop without sharing location">
+                  <svg class="gps-icon" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>
+                  <span class="gps-btn-text">GPS</span>
+                </button>
+              </div>
             </div>
             <div class="stop-picker">
               <input
@@ -110,6 +113,23 @@
       <p>A <strong>ghost bus</strong> is a bus shown as approaching or due on the TFI Live app or a real-time stop display that counts down and then vanishes — or never turns up at all.</p>
       <p class="muted">Spot Ghost Buses lets Dublin commuters log sightings in seconds with no account required. Community reports are published as open evidence (separate from official NTA cancellation figures).</p>
       <button type="button" class="btn btn-primary btn-small" id="info-ok-btn" style="width:100%; margin-top:8px;">Got it</button>
+    </div>
+  </dialog>
+
+  <dialog class="info-modal-backdrop" id="stops-modal" aria-labelledby="stops-modal-title">
+    <div class="info-modal-card stops-modal-card">
+      <div class="info-modal-head">
+        <h2 id="stops-modal-title">Dublin bus stops</h2>
+        <button type="button" class="quick-gps-link" id="stops-modal-close-btn" aria-label="Close">×</button>
+      </div>
+      <div class="stops-modal-controls">
+        <input id="stops-modal-search" class="stops-modal-search" placeholder="Search stop # or street (e.g. 2825, Dundrum)" autocomplete="off">
+        <div class="stops-modal-filter-row" id="stops-modal-filter-row" hidden>
+          <span class="muted" id="stops-modal-filter-label"></span>
+          <button type="button" class="quick-gps-link" id="stops-modal-all-btn">Show all stops</button>
+        </div>
+      </div>
+      <div class="stops-modal-list" id="stops-modal-list" role="listbox" aria-label="Canonical Dublin bus stops"></div>
     </div>
   </dialog>
 
@@ -184,7 +204,10 @@
             </div>
 
             <div class="field">
-              <label for="stop-name">Bus stop (optional)</label>
+              <div class="quick-spot-row" style="margin-bottom:6px;">
+                <label for="stop-name" style="margin-bottom:0;">Bus stop (optional)</label>
+                <button type="button" class="quick-gps-link" id="stops-list-btn">Browse stops</button>
+              </div>
               <div class="stop-picker">
                 <input id="stop-name" name="stop_name" list="stop-datalist" placeholder="e.g. 2825 or Ballinteer (Broadford Rd)" autocomplete="off">
                 <div class="stop-suggestions" id="stop-suggestions" role="listbox" aria-label="Matching Dublin bus stops" hidden></div>
