@@ -351,6 +351,28 @@ a:focus-visible {
   font-weight: 600;
 }
 
+.stop-suggestion-recent {
+  font-size: 0.68rem;
+  font-family: var(--mono);
+  font-weight: 800;
+  color: var(--amber);
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 1px 6px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.ios-install-steps {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  font-size: 0.94rem;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /* Canonical Bus Stops Browser Modal */
 .stops-modal-card {
   display: flex;

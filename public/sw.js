@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'spot-ghost-buses-';
-const CACHE_NAME = 'spot-ghost-buses-v29';
+const CACHE_NAME = 'spot-ghost-buses-v30';
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -15,6 +15,7 @@ const CACHE_FIRST_ASSETS = new Set([
   ...APP_SHELL.filter(path => path.startsWith('/assets/')),
   '/assets/stencil-storm.webp'
 ]);
+const STALE_WHILE_REVALIDATE = new Set(['/api/routes']);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -42,13 +43,28 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   const appNavigation = request.mode === 'navigate' && ['/', '/index.html'].includes(url.pathname);
   const cacheFirst = CACHE_FIRST_ASSETS.has(url.pathname);
-  const cacheable = !url.search && (APP_SHELL.includes(url.pathname) || cacheFirst);
+  const swr = !url.search && STALE_WHILE_REVALIDATE.has(url.pathname);
+  const cacheable = !url.search && (APP_SHELL.includes(url.pathname) || cacheFirst || swr);
   if (!appNavigation && !cacheable) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     if (cacheable && cacheFirst) {
       const cached = await cache.match(request);
       if (cached) return cached;
+    }
+    if (swr) {
+      const cached = await cache.match(request);
+      const networkFetch = fetch(request)
+        .then(res => {
+          if (res.ok) void cache.put(request, res.clone()).catch(() => {});
+          return res;
+        })
+        .catch(() => null);
+      if (cached) {
+        event.waitUntil(networkFetch);
+        return cached;
+      }
+      return (await networkFetch) || Response.error();
     }
     try {
       const res = await fetch(request);

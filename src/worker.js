@@ -25,8 +25,13 @@ const PUBLIC_CORS_HEADERS = {
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'X-Frame-Options': 'DENY'
+  'X-Frame-Options': 'DENY',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Permissions-Policy': 'camera=(), microphone=(), payment=(), geolocation=(self)'
 };
+
+const HTML_CSP =
+  "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 const CLIENT_REPORT_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
@@ -972,7 +977,7 @@ export default {
       return json(
         { ok: true, ...await getRouteCatalogue(env) },
         200,
-        { 'Cache-Control': 'public, max-age=300' }
+        { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }
       );
     }
 
@@ -995,7 +1000,11 @@ export default {
       const limit = rawLimit ? Math.min(50, Math.max(1, Number(rawLimit) || 15)) : 15;
       if (q.length > 120) return json({ ok: false, error: 'Stop search must be 120 characters or fewer.' }, 400);
       const stops = await searchStopsInDb(env, q, limit, route);
-      return json({ ok: true, stops });
+      return json(
+        { ok: true, stops },
+        200,
+        { 'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600' }
+      );
     }
 
     if (pathname === '/api/reports' && request.method === 'POST') {
@@ -1136,12 +1145,21 @@ export default {
       return json({ ok: false, error: 'Unauthorized' }, 401);
     }
 
-    // Serve static PWA assets with security headers
+    // Serve static PWA assets with security headers & smart caching
     if (env?.ASSETS) {
       const assetRes = await env.ASSETS.fetch(request);
       const headers = new Headers(assetRes.headers);
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
         if (!headers.has(k)) headers.set(k, v);
+      }
+      const ct = headers.get('Content-Type') || '';
+      if (ct.includes('text/html') && !headers.has('Content-Security-Policy')) {
+        headers.set('Content-Security-Policy', HTML_CSP);
+      }
+      if (pathname === '/sw.js') {
+        headers.set('Cache-Control', 'no-cache');
+      } else if (pathname.startsWith('/assets/')) {
+        headers.set('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
       }
       return new Response(assetRes.body, {
         status: assetRes.status,

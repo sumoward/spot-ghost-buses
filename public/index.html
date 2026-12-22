@@ -21,6 +21,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="/assets/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
+  <link rel="preload" as="image" href="/assets/stencil-storm.webp" fetchpriority="high">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -126,6 +127,21 @@
       <p>A <strong>ghost bus</strong> is a bus shown as approaching or due on the TFI Live app or a real-time stop display that counts down and then vanishes — or never turns up at all.</p>
       <p class="muted">Spot Ghost Buses lets Dublin commuters log sightings in seconds with no account required. Community reports are published as open evidence (separate from official NTA cancellation figures).</p>
       <button type="button" class="btn btn-primary btn-small" id="info-ok-btn" style="width:100%; margin-top:8px;">Got it</button>
+    </div>
+  </dialog>
+
+  <dialog class="info-modal-backdrop" id="ios-install-modal" aria-labelledby="ios-install-title">
+    <div class="info-modal-card">
+      <div class="info-modal-head">
+        <h2 id="ios-install-title">Install on iPhone</h2>
+        <button type="button" class="quick-gps-link" id="ios-install-close-btn" aria-label="Close">×</button>
+      </div>
+      <ol class="ios-install-steps">
+        <li>Tap the <strong>Share</strong> icon (square with upward arrow) in Safari's toolbar.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</li>
+      </ol>
+      <p class="muted">Opens full-screen like a native app and works offline at the bus stop.</p>
+      <button type="button" class="btn btn-primary btn-small" id="ios-install-ok-btn" style="width:100%; margin-top:8px;">Got it</button>
     </div>
   </dialog>
 

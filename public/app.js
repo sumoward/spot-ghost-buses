@@ -46,6 +46,31 @@ const BEHAVIOUR_LABELS = {
 };
 
 const USUAL_KEY = 'sgb_usual_journey';
+const RECENT_KEY = 'sgb_recent_picks';
+
+function loadRecentPicks() {
+  const data = loadJson(RECENT_KEY, null);
+  return {
+    routes: Array.isArray(data?.routes) ? data.routes.slice(0, 3) : [],
+    stops: Array.isArray(data?.stops) ? data.stops.slice(0, 3) : []
+  };
+}
+
+function recordRecentPick({ route = '', stop_id = null, stop_name = '' } = {}) {
+  const recent = loadRecentPicks();
+  const cleanRoute = normalizeRouteInput(route);
+  if (cleanRoute && isValidRoute(cleanRoute)) {
+    recent.routes = [cleanRoute, ...recent.routes.filter((r) => r !== cleanRoute)].slice(0, 3);
+  }
+  if (stop_id && stop_name) {
+    const code = String(stop_id);
+    recent.stops = [
+      { stop_id: code, stop_code: code, stop_name },
+      ...recent.stops.filter((s) => String(s.stop_code || s.stop_id) !== code)
+    ].slice(0, 3);
+  }
+  saveJson(RECENT_KEY, recent);
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -256,7 +281,16 @@ function getRoutePool() {
 function filterCanonicalRoutes(raw, limit = 12) {
   const q = String(raw || '').trim().toUpperCase();
   const pool = getRoutePool();
-  if (!q) return pool.slice(0, limit);
+  if (!q) {
+    const recentCodes = loadRecentPicks().routes;
+    const recentItems = recentCodes
+      .map((code) => {
+        const found = pool.find((r) => String(r.route || '').toUpperCase() === code);
+        return found ? { ...found, _recent: true } : { route: code, name: '', _recent: true };
+      });
+    const rest = pool.filter((r) => !recentCodes.includes(String(r.route || '').toUpperCase()));
+    return [...recentItems, ...rest].slice(0, limit);
+  }
   const exact = [];
   const starts = [];
   const contains = [];
@@ -302,6 +336,12 @@ function renderRouteSuggestions(containerId, routes) {
     codeSpan.textContent = r.route;
     title.appendChild(codeSpan);
     if (r.name) title.appendChild(document.createTextNode(r.name));
+    if (r._recent) {
+      const tag = document.createElement('span');
+      tag.className = 'stop-suggestion-recent';
+      tag.textContent = 'Recent';
+      title.appendChild(tag);
+    }
     btn.appendChild(title);
     btn.onmousedown = (e) => {
       e.preventDefault();
@@ -365,6 +405,12 @@ function renderStopSuggestions(containerId, stops) {
       title.appendChild(codeSpan);
     }
     title.appendChild(document.createTextNode(s.stop_name || `Stop ${code}`));
+    if (s._recent) {
+      const tag = document.createElement('span');
+      tag.className = 'stop-suggestion-recent';
+      tag.textContent = 'Recent';
+      title.appendChild(tag);
+    }
     btn.appendChild(title);
     if (Array.isArray(s.routes) && s.routes.length > 0) {
       const routesEl = document.createElement('span');
@@ -392,10 +438,11 @@ function filterLocalStops(raw, route = '') {
   const q = String(raw || '').trim().toLowerCase();
   const seen = new Set();
   const out = [];
-  for (const s of [...dynamicStops, ...SEED_STOPS]) {
+  const recentStops = !q && !route ? loadRecentPicks().stops.map((s) => ({ ...s, _recent: true })) : [];
+  for (const s of [...recentStops, ...dynamicStops, ...SEED_STOPS]) {
     const code = String(s.stop_code || s.stop_id || '');
     if (seen.has(code)) continue;
-    if (route && (!Array.isArray(s.routes) || !s.routes.includes(route))) continue;
+    if (route && !s._recent && (!Array.isArray(s.routes) || !s.routes.includes(route))) continue;
     const name = String(s.stop_name || '').toLowerCase();
     if (!q || code.toLowerCase().includes(q) || name.includes(q)) {
       seen.add(code);
@@ -516,6 +563,7 @@ function renderQuickStopHint(raw) {
 let myReports = [];
 let usualJourney = loadJson(USUAL_KEY, null);
 let undoTimer = null;
+let undoTickInterval = null;
 let toastHideTimer = null;
 let lastSubmittedLocalId = null;
 let deferredInstallPrompt = null;
@@ -563,6 +611,10 @@ function showToast(message, { isError = false, undoLocalId = null } = {}) {
     clearTimeout(undoTimer);
     undoTimer = null;
   }
+  if (undoTickInterval) {
+    clearInterval(undoTickInterval);
+    undoTickInterval = null;
+  }
   if (toastHideTimer) {
     clearTimeout(toastHideTimer);
     toastHideTimer = null;
@@ -574,8 +626,23 @@ function showToast(message, { isError = false, undoLocalId = null } = {}) {
 
   if (undoLocalId) {
     lastSubmittedLocalId = undoLocalId;
+    let remainingSecs = 10;
+    undoBtn.textContent = `Undo (${remainingSecs}s)`;
     undoBtn.hidden = false;
+    undoTickInterval = setInterval(() => {
+      remainingSecs -= 1;
+      if (remainingSecs > 0) {
+        undoBtn.textContent = `Undo (${remainingSecs}s)`;
+      } else {
+        clearInterval(undoTickInterval);
+        undoTickInterval = null;
+      }
+    }, 1000);
     undoTimer = setTimeout(() => {
+      if (undoTickInterval) {
+        clearInterval(undoTickInterval);
+        undoTickInterval = null;
+      }
       undoBtn.hidden = true;
       lastSubmittedLocalId = null;
       toastHideTimer = setTimeout(() => {
@@ -602,6 +669,10 @@ async function handleUndo() {
   if (undoTimer) {
     clearTimeout(undoTimer);
     undoTimer = null;
+  }
+  if (undoTickInterval) {
+    clearInterval(undoTickInterval);
+    undoTickInterval = null;
   }
   await cancelReport(id);
 }
@@ -927,6 +998,7 @@ async function submitReport(payload, editId = null) {
       ...payload
     };
     await outbox.put(record);
+    recordRecentPick(record);
     await reloadReports({ notify: true });
     showToast(navigator.onLine ? 'Report saved on this device — sending…' :
       'Saved offline — will sync when you reconnect.', { undoLocalId: record.local_id });
@@ -1451,7 +1523,13 @@ function setupInstallBanner() {
         if (homeBtn) homeBtn.hidden = true;
       }
     } else if (isIos) {
-      showToast('On iPhone Safari: tap Share (square with arrow), then "Add to Home Screen".');
+      const iosModal = $('ios-install-modal');
+      if (iosModal && !iosModal.open) {
+        if (typeof iosModal.showModal === 'function') iosModal.showModal();
+        else iosModal.setAttribute('open', '');
+      } else {
+        showToast('On iPhone Safari: tap Share (square with arrow), then "Add to Home Screen".');
+      }
     } else {
       showToast('Open your browser menu and tap "Install app" or "Add to Home Screen".');
     }
@@ -1522,6 +1600,23 @@ function init() {
   if ($('info-btn')) $('info-btn').onclick = openInfo;
   if ($('info-close-btn')) $('info-close-btn').onclick = closeInfo;
   if ($('info-ok-btn')) $('info-ok-btn').onclick = closeInfo;
+
+  const iosInstallModal = $('ios-install-modal');
+  const closeIosInstall = () => {
+    if (iosInstallModal) {
+      if (typeof iosInstallModal.close === 'function') iosInstallModal.close();
+      else iosInstallModal.removeAttribute('open');
+    }
+  };
+  if ($('ios-install-close-btn')) $('ios-install-close-btn').onclick = closeIosInstall;
+  if ($('ios-install-ok-btn')) $('ios-install-ok-btn').onclick = closeIosInstall;
+  if (iosInstallModal) {
+    iosInstallModal.addEventListener('click', (e) => {
+      if (e.target === iosInstallModal && (e.clientX < iosInstallModal.getBoundingClientRect().left ||
+          e.clientX > iosInstallModal.getBoundingClientRect().right || e.clientY < iosInstallModal.getBoundingClientRect().top ||
+          e.clientY > iosInstallModal.getBoundingClientRect().bottom)) closeIosInstall();
+    });
+  }
   if ($('share-btn')) {
     $('share-btn').onclick = async () => {
       const shareUrl = 'https://spotghostbuses.com';
@@ -2068,6 +2163,14 @@ function init() {
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  // Pre-warm the canonical 778-route catalogue on idle for instant dropdown opens & offline cache
+  const prewarmRoutes = () => { void ensureCanonicalRoutesLoaded(); };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(prewarmRoutes, { timeout: 2500 });
+  } else {
+    setTimeout(prewarmRoutes, 1200);
   }
 }
 
