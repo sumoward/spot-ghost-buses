@@ -84,7 +84,7 @@ function makeUuid() {
 
 function timeoutSignal(ms) {
   if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-    return timeoutSignal(ms);
+    return AbortSignal.timeout(ms);
   }
   if (typeof AbortController === 'function') {
     const ctrl = new AbortController();
@@ -92,6 +92,21 @@ function timeoutSignal(ms) {
     return ctrl.signal;
   }
   return undefined;
+}
+
+const ROUTE_PATTERN = /^(?:[A-Z]{1,2}\d{1,3}[A-Z]?|\d{1,3}[A-Z]{0,2})$/;
+
+function normalizeRouteInput(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^ROUTE\s+/i, '')
+    .replace(/\s+/g, '')
+    .slice(0, 12);
+}
+
+function isValidRoute(route) {
+  return Boolean(route) && ROUTE_PATTERN.test(route);
 }
 
 const outbox = createOutbox({
@@ -172,6 +187,9 @@ function formatReportTitle(r) {
 function resolveStopInput(raw) {
   const cleaned = String(raw || '').trim();
   if (!cleaned) return null;
+  if (/^(?:stop\s*#?\s*)?\d{7,}$/i.test(cleaned)) {
+    return { invalid: true, stop_id: null, stop_name: cleaned, matched: null };
+  }
   const numMatch = cleaned.match(/^(?:stop\s*#?\s*)?(\d{1,6})$/i);
   const code = numMatch ? numMatch[1] : null;
   const catalog = [...dynamicStops, ...SEED_STOPS];
@@ -201,23 +219,161 @@ function resolveStopInput(raw) {
   };
 }
 
-function scheduleStopSearch(raw) {
+function hideStopSuggestions() {
+  for (const id of ['quick-stop-suggestions', 'stop-suggestions']) {
+    const el = $(id);
+    if (el) {
+      el.hidden = true;
+      el.replaceChildren();
+    }
+  }
+}
+
+function selectCanonicalStop(stop) {
+  const code = String(stop.stop_code || stop.stop_id || '');
+  const name = String(stop.stop_name || '');
+  if (!dynamicStops.some((s) => String(s.stop_code || s.stop_id) === code)) {
+    dynamicStops = [stop, ...dynamicStops];
+  }
+  if ($('stop-id')) $('stop-id').value = code;
+  if ($('stop-name')) $('stop-name').value = name || code;
+  if ($('quick-stop')) $('quick-stop').value = code || name;
+  renderQuickStopHint(code || name);
+  hideStopSuggestions();
+}
+
+function renderStopSuggestions(containerId, stops) {
+  const el = $(containerId);
+  if (!el) return;
+  el.replaceChildren();
+  if (!Array.isArray(stops) || stops.length === 0) {
+    el.hidden = true;
+    return;
+  }
+  for (const s of stops.slice(0, 8)) {
+    const code = String(s.stop_code || s.stop_id || '');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'stop-suggestion-btn';
+    btn.setAttribute('role', 'option');
+    const title = document.createElement('span');
+    if (code) {
+      const codeSpan = document.createElement('span');
+      codeSpan.className = 'stop-suggestion-code';
+      codeSpan.textContent = code;
+      title.appendChild(codeSpan);
+    }
+    title.appendChild(document.createTextNode(s.stop_name || `Stop ${code}`));
+    btn.appendChild(title);
+    if (Array.isArray(s.routes) && s.routes.length > 0) {
+      const routesEl = document.createElement('span');
+      routesEl.className = 'stop-suggestion-routes';
+      routesEl.textContent = `Routes: ${s.routes.slice(0, 6).join(', ')}`;
+      btn.appendChild(routesEl);
+    }
+    btn.onmousedown = (e) => {
+      e.preventDefault();
+      selectCanonicalStop(s);
+    };
+    btn.onclick = () => selectCanonicalStop(s);
+    el.appendChild(btn);
+  }
+  el.hidden = false;
+}
+
+function filterLocalStops(raw) {
+  const q = String(raw || '').trim().toLowerCase();
+  if (!q) return [];
+  const seen = new Set();
+  const out = [];
+  for (const s of [...dynamicStops, ...SEED_STOPS]) {
+    const code = String(s.stop_code || s.stop_id || '');
+    if (seen.has(code)) continue;
+    const name = String(s.stop_name || '').toLowerCase();
+    if (code.toLowerCase().includes(q) || name.includes(q)) {
+      seen.add(code);
+      out.push(s);
+    }
+  }
+  return out.slice(0, 8);
+}
+
+function scheduleStopSearch(raw, suggestionBoxId = null) {
   const q = String(raw || '').trim();
   if (stopSearchTimer) clearTimeout(stopSearchTimer);
+  if (!q) {
+    hideStopSuggestions();
+    return;
+  }
+  if (suggestionBoxId) {
+    renderStopSuggestions(suggestionBoxId, filterLocalStops(q));
+  }
   if (q.length < 2 || !navigator.onLine) return;
   stopSearchTimer = setTimeout(async () => {
     try {
-      const res = await fetch(`/api/stops/search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/stops/search?q=${encodeURIComponent(q)}&limit=8`, {
+        signal: timeoutSignal(8000)
+      });
       if (!res.ok) return;
       const data = await res.json();
       if (!Array.isArray(data.stops) || data.stops.length === 0) return;
       dynamicStops = data.stops;
       populateStopDatalist(data.stops);
       renderQuickStopHint($('quick-stop')?.value || '');
+      if (suggestionBoxId) {
+        renderStopSuggestions(suggestionBoxId, data.stops);
+      }
     } catch {
       // Offline or transient error — keep seed stops
     }
-  }, 200);
+  }, 180);
+}
+
+async function resolveCanonicalStopClient(raw) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return { ok: true, stop: null };
+  const resolved = resolveStopInput(cleaned);
+  if (resolved?.invalid) {
+    return { ok: false, error: 'Choose a valid Dublin bus stop from the stop list (for example 2825).' };
+  }
+  if (resolved?.matched) {
+    return { ok: true, stop: resolved };
+  }
+  if (!navigator.onLine) {
+    if (resolved?.stop_id) return { ok: true, stop: resolved };
+    return { ok: false, error: 'Offline: enter a 1–6 digit Dublin stop number or pick a stop from the list.' };
+  }
+  try {
+    const query = resolved?.stop_id || cleaned;
+    const res = await fetch(`/api/stops/search?q=${encodeURIComponent(query)}&limit=10`, {
+      signal: timeoutSignal(8000)
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const stops = Array.isArray(data.stops) ? data.stops : [];
+      if (stops.length) {
+        dynamicStops = stops;
+        const exact = stops.find((s) =>
+          resolved?.stop_id
+            ? String(s.stop_code || s.stop_id) === resolved.stop_id
+            : String(s.stop_name || '').toLowerCase() === cleaned.toLowerCase()
+        );
+        if (exact) {
+          return {
+            ok: true,
+            stop: {
+              stop_id: String(exact.stop_code || exact.stop_id),
+              stop_name: exact.stop_name,
+              matched: exact
+            }
+          };
+        }
+      }
+    }
+  } catch {
+    if (resolved?.stop_id) return { ok: true, stop: resolved };
+  }
+  return { ok: false, error: 'Choose a valid Dublin bus stop from the canonical stop list (for example 2825).' };
 }
 
 function updateLiveTimestamp() {
@@ -262,6 +418,7 @@ let turnstileReady = false;
 let turnstileExecuting = false;
 let isSubmitting = false;
 let syncing = false;
+let resyncPending = null;
 let syncTimer;
 let editingReport = null;
 let stopSearchTimer = null;
@@ -326,8 +483,16 @@ function showToast(message, { isError = false, undoLocalId = null } = {}) {
 }
 
 async function handleUndo() {
-  if (!lastSubmittedLocalId) return;
-  await cancelReport(lastSubmittedLocalId);
+  const id = lastSubmittedLocalId;
+  if (!id) return;
+  lastSubmittedLocalId = null;
+  const undoBtn = $('undo-btn');
+  if (undoBtn) undoBtn.hidden = true;
+  if (undoTimer) {
+    clearTimeout(undoTimer);
+    undoTimer = null;
+  }
+  await cancelReport(id);
 }
 
 // --- Tabs ---
@@ -890,7 +1055,14 @@ async function drainOutbox({ silent, feedbackId, retryChallenge }) {
 }
 
 async function syncOutbox({ silent = true, feedbackId = null, retryChallenge = !silent } = {}) {
-  if (syncing) return;
+  if (syncing) {
+    resyncPending = {
+      silent: resyncPending ? resyncPending.silent && silent : silent,
+      feedbackId: feedbackId || resyncPending?.feedbackId || null,
+      retryChallenge: Boolean(resyncPending?.retryChallenge || retryChallenge)
+    };
+    return;
+  }
   syncing = true;
   clearTimeout(syncTimer);
   try {
@@ -910,6 +1082,11 @@ async function syncOutbox({ silent = true, feedbackId = null, retryChallenge = !
     reportStorageError();
   } finally {
     syncing = false;
+    if (resyncPending) {
+      const nextOpts = resyncPending;
+      resyncPending = null;
+      queueMicrotask(() => void syncOutbox(nextOpts));
+    }
   }
 }
 
@@ -1276,7 +1453,7 @@ function init() {
     renderDirectionChips(val);
 
     if (routeLightningTimer) clearTimeout(routeLightningTimer);
-    if (nextRoute && /^[A-Z0-9]{1,8}$/.test(nextRoute) && nextRoute !== lastLightningRoute) {
+    if (isValidRoute(normalizeRouteInput(nextRoute)) && nextRoute !== lastLightningRoute) {
       routeLightningTimer = setTimeout(() => {
         lastLightningRoute = nextRoute;
         triggerLightningStrike();
@@ -1289,25 +1466,40 @@ function init() {
   $('quick-stop').addEventListener('input', (e) => {
     renderQuickStopHint(e.target.value);
     const resolved = resolveStopInput(e.target.value);
-    $('stop-name').value = resolved ? resolved.stop_name : '';
-    $('stop-id').value = resolved?.stop_id || '';
-    scheduleStopSearch(e.target.value);
+    $('stop-name').value = resolved && !resolved.invalid ? resolved.stop_name : '';
+    $('stop-id').value = resolved && !resolved.invalid ? (resolved.stop_id || '') : '';
+    scheduleStopSearch(e.target.value, 'quick-stop-suggestions');
   });
+  $('quick-stop').addEventListener('blur', () => setTimeout(hideStopSuggestions, 150));
 
   $('quick-gps-btn').onclick = toggleGps;
 
   $('quick-spot-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const route = $('quick-route').value.trim().toUpperCase();
-    const resolved = resolveStopInput($('quick-stop').value);
-    if (!route && !resolved) {
+    hideStopSuggestions();
+    const route = normalizeRouteInput($('quick-route').value);
+    if (route && !isValidRoute(route)) {
+      showToast('Enter a valid Dublin bus route (for example 14, 39A, C1, or S6).', { isError: true });
+      $('quick-route').focus();
+      return;
+    }
+
+    const rawStop = $('quick-stop').value.trim();
+    if (!route && !rawStop) {
       showToast('Enter a bus route number (e.g. 14) or a bus stop.', { isError: true });
       $('quick-route').focus();
       return;
     }
 
-    const stopId = resolved ? ($('stop-id').value || resolved.stop_id) : null;
-    const stopName = resolved ? ($('stop-name').value.trim() || resolved.stop_name) : '';
+    const stopCheck = await resolveCanonicalStopClient(rawStop);
+    if (!stopCheck.ok) {
+      showToast(stopCheck.error, { isError: true });
+      $('quick-stop').focus();
+      return;
+    }
+    const resolved = stopCheck.stop;
+    const stopId = resolved ? resolved.stop_id : null;
+    const stopName = resolved ? resolved.stop_name : '';
 
     triggerLightningStrike({ force: true });
 
@@ -1355,11 +1547,12 @@ function init() {
   });
   $('stop-name').addEventListener('input', (e) => {
     const resolved = resolveStopInput(e.target.value);
-    $('stop-id').value = resolved?.stop_id || '';
-    $('quick-stop').value = resolved?.stop_id || e.target.value;
+    $('stop-id').value = resolved && !resolved.invalid ? (resolved.stop_id || '') : '';
+    $('quick-stop').value = resolved && !resolved.invalid ? (resolved.stop_id || e.target.value) : e.target.value;
     renderQuickStopHint($('quick-stop').value);
-    scheduleStopSearch(e.target.value);
+    scheduleStopSearch(e.target.value, 'stop-suggestions');
   });
+  $('stop-name').addEventListener('blur', () => setTimeout(hideStopSuggestions, 150));
 
   document.querySelectorAll('[data-preset]').forEach((btn) => {
     btn.onclick = () => {
@@ -1380,15 +1573,29 @@ function init() {
 
   $('report-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    hideStopSuggestions();
     const mode = $('report-mode').value;
-    const route = $('route').value.trim().toUpperCase();
-    const resolved = resolveStopInput($('stop-name').value);
+    const route = normalizeRouteInput($('route').value);
+    if (route && !isValidRoute(route)) {
+      showToast('Enter a valid Dublin bus route (for example 14, 39A, C1, or S6).', { isError: true });
+      $('route').focus();
+      return;
+    }
 
-    if (!route && !resolved) {
+    const rawStop = $('stop-name').value.trim();
+    if (!route && !rawStop) {
       showToast('Please enter a bus route number or bus stop.', { isError: true });
       $('route').focus();
       return;
     }
+
+    const stopCheck = await resolveCanonicalStopClient(rawStop);
+    if (!stopCheck.ok) {
+      showToast(stopCheck.error, { isError: true });
+      $('stop-name').focus();
+      return;
+    }
+    const resolved = stopCheck.stop;
 
     const when = $('occurred-at').value;
     if (mode === 'later' && !when) {
@@ -1405,7 +1612,7 @@ function init() {
       report_mode: mode,
       occurred_at,
       route,
-      stop_id: resolved ? ($('stop-id').value || resolved.stop_id || null) : null,
+      stop_id: resolved ? resolved.stop_id : null,
       stop_name: resolved ? resolved.stop_name : '',
       direction: $('direction').value.trim(),
       behaviour: $('behaviour').value,

@@ -56,3 +56,28 @@ it.each(['legacy-device', null])('shares device identity with an open legacy tab
   }
   expect(deviceToken).toBe(legacyToken);
 });
+
+it('timeoutSignal delegates to AbortSignal.timeout without recursing and validates routes/stops', () => {
+  const sentinel = { aborted: false };
+  let calledWith = null;
+  const helpers = runInNewContext(
+    app.replace(/^import .*;$/m, '').replace(/\ninit\(\);\s*$/, '\n({ timeoutSignal, isValidRoute, normalizeRouteInput, resolveStopInput });'),
+    {
+      window: {},
+      createOutbox: () => ({}),
+      AbortSignal: {
+        timeout: (ms) => {
+          calledWith = ms;
+          return sentinel;
+        }
+      }
+    }
+  );
+  expect(helpers.timeoutSignal(8000)).toBe(sentinel);
+  expect(calledWith).toBe(8000);
+  expect(helpers.isValidRoute(helpers.normalizeRouteInput('Null'))).toBe(false);
+  expect(helpers.isValidRoute(helpers.normalizeRouteInput('14'))).toBe(true);
+  expect(helpers.isValidRoute(helpers.normalizeRouteInput('39a'))).toBe(true);
+  expect(helpers.resolveStopInput('5586666553')?.invalid).toBe(true);
+  expect(helpers.resolveStopInput('2825')?.stop_id).toBe('2825');
+});

@@ -469,4 +469,57 @@ describe('Cloudflare Worker API', () => {
     ).json();
     expect(defaultSaltHealth.using_default_salt).toBe(true);
   });
+
+  it('enforces the canonical D1 stops table when populated and rejects invalid routes/stops', async () => {
+    const env = makeEnv();
+    await env.DB.prepare(
+      `INSERT INTO stops (stop_id, stop_code, stop_name, lat, lon, routes_hint, feed_version)
+       VALUES ('8250DB002825', '2825', 'Ballinteer (Broadford Rd)', 53.2782, -6.2564, '14,16', 'test-gtfs')`
+    ).run();
+
+    // Rejects non-canonical stop code and bogus route
+    const badRoute = await worker.fetch(
+      new Request('https://spotghostbuses.com/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ route: 'Null', stop_name: '2825', behaviour: 'disappeared' })
+      }),
+      env
+    );
+    expect(badRoute.status).toBe(400);
+
+    const badStop = await worker.fetch(
+      new Request('https://spotghostbuses.com/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ route: '14', stop_name: '999999', behaviour: 'disappeared' })
+      }),
+      env
+    );
+    expect(badStop.status).toBe(400);
+
+    const longJunkStop = await worker.fetch(
+      new Request('https://spotghostbuses.com/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ route: '14', stop_name: '5586666553', behaviour: 'disappeared' })
+      }),
+      env
+    );
+    expect(longJunkStop.status).toBe(400);
+
+    // Accepts canonical stop code and enriches canonical stop name
+    const good = await worker.fetch(
+      new Request('https://spotghostbuses.com/api/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ route: '14', stop_name: '2825', behaviour: 'disappeared' })
+      }),
+      env
+    );
+    expect(good.status).toBe(201);
+    const goodJson = await good.json();
+    expect(goodJson.report.stop_id).toBe('2825');
+    expect(goodJson.report.stop_name).toBe('Ballinteer (Broadford Rd)');
+  });
 });

@@ -170,4 +170,14 @@ describe('validation & helpers', () => {
     const { day } = getDublinHourAndDay('2026-12-21T08:15:00Z');
     expect(day).toBe('2026-12-21');
   });
+
+  it('rejects non-route words like Null and overlong numeric stop codes', () => {
+    const now = new Date('2026-12-21T12:00:00Z');
+    expect(validateReportPayload({ route: 'Null', stop_name: '2825' }, now).ok).toBe(false);
+    expect(validateReportPayload({ route: 'TEST', stop_name: '2825' }, now).ok).toBe(false);
+    expect(validateReportPayload({ route: '14', stop_name: '5586666553' }, now).ok).toBe(false);
+    expect(validateReportPayload({ route: 'Null', stop_name: '5586666553' }, now).ok).toBe(false);
+    expect(validateReportPayload({ route: 'E2', stop_name: '2825' }, now).ok).toBe(true);
+    expect(validateReportPayload({ route: '39A', stop_name: '2825' }, now).ok).toBe(true);
+  });
 });

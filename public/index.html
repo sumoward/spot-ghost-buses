@@ -62,15 +62,17 @@
                 <span class="gps-btn-text">GPS</span>
               </button>
             </div>
-            <input
-              id="quick-stop"
-              name="quick_stop"
-              class="quick-stop-input"
-              inputmode="numeric"
-              list="stop-datalist"
-              placeholder="e.g. 2825"
-              autocomplete="off"
-            >
+            <div class="stop-picker">
+              <input
+                id="quick-stop"
+                name="quick_stop"
+                class="quick-stop-input"
+                list="stop-datalist"
+                placeholder="e.g. 2825"
+                autocomplete="off"
+              >
+              <div class="stop-suggestions" id="quick-stop-suggestions" role="listbox" aria-label="Matching Dublin bus stops" hidden></div>
+            </div>
           </div>
         </div>
         <div class="quick-stop-hint" id="quick-stop-hint" aria-live="polite"></div>
@@ -183,7 +185,10 @@
 
             <div class="field">
               <label for="stop-name">Bus stop (optional)</label>
-              <input id="stop-name" name="stop_name" inputmode="numeric" list="stop-datalist" placeholder="e.g. 2825 or Ballinteer (Broadford Rd)" autocomplete="off">
+              <div class="stop-picker">
+                <input id="stop-name" name="stop_name" list="stop-datalist" placeholder="e.g. 2825 or Ballinteer (Broadford Rd)" autocomplete="off">
+                <div class="stop-suggestions" id="stop-suggestions" role="listbox" aria-label="Matching Dublin bus stops" hidden></div>
+              </div>
               <datalist id="stop-datalist"></datalist>
             </div>
 

@@ -32,7 +32,10 @@ body {
   color: var(--ink);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+}
+
+body {
+  overflow-x: clip;
 }
 
 a {
@@ -274,6 +277,70 @@ a:focus-visible {
 
 .quick-stop-hint:empty {
   display: none;
+}
+
+/* Canonical Bus Stop Autocomplete Picker */
+.stop-picker {
+  position: relative;
+  width: 100%;
+}
+
+.stop-suggestions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 60;
+  max-height: 220px;
+  overflow-y: auto;
+  background: rgba(8, 14, 22, 0.98);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stop-suggestions[hidden] {
+  display: none !important;
+}
+
+.stop-suggestion-btn {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 8px 10px;
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stop-suggestion-btn:hover,
+.stop-suggestion-btn:focus-visible {
+  background: rgba(251, 191, 36, 0.14);
+  border-color: var(--border-strong);
+  outline: none;
+}
+
+.stop-suggestion-code {
+  font-family: var(--mono);
+  color: var(--amber);
+  font-weight: 800;
+  margin-right: 6px;
+}
+
+.stop-suggestion-routes {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .quick-timestamp {

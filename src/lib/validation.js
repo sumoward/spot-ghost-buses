@@ -79,11 +79,17 @@ export function sanitizeText(value, maxLen = 280) {
     .slice(0, maxLen);
 }
 
+export const ROUTE_PATTERN = /^(?:[A-Z]{1,2}\d{1,3}[A-Z]?|\d{1,3}[A-Z]{0,2})$/;
+
+export function isValidRoute(route) {
+  return Boolean(route) && ROUTE_PATTERN.test(route);
+}
+
 export function validateReportPayload(input, now = new Date()) {
   const errors = [];
   const route = normalizeRoute(input?.route);
-  if (route && !/^[A-Z0-9]{1,8}$/.test(route)) {
-    errors.push('Enter a valid bus route (for example 14, 39A, C1, or S6).');
+  if (route && !isValidRoute(route)) {
+    errors.push('Enter a valid Dublin bus route (for example 14, 39A, C1, or S6).');
   }
 
   let stop_id = sanitizeText(input?.stop_id, 24) || null;
@@ -91,12 +97,16 @@ export function validateReportPayload(input, now = new Date()) {
   if (!stop_name && stop_id) {
     stop_name = `Stop ${stop_id}`;
   }
-  const numericStopMatch = stop_name.match(/^(?:stop\s*#?\s*)?(\d{1,6})$/i);
+  const tooLongNumericStop = /^(?:stop\s*#?\s*)?\d{7,}$/i.test(stop_name) || (stop_id && /^\d{7,}$/.test(stop_id));
+  if (tooLongNumericStop) {
+    errors.push('Enter a valid Dublin bus stop number from the stop list (for example 2825).');
+  }
+  const numericStopMatch = !tooLongNumericStop ? stop_name.match(/^(?:stop\s*#?\s*)?(\d{1,6})$/i) : null;
   if (numericStopMatch) {
     if (!stop_id) stop_id = numericStopMatch[1];
     stop_name = `Stop ${numericStopMatch[1]}`;
   }
-  if (stop_name && !numericStopMatch && stop_name.length < 2) {
+  if (stop_name && !tooLongNumericStop && !numericStopMatch && stop_name.length < 2) {
     errors.push('Enter a valid bus stop number or stop name.');
   }
   if (!route && !stop_name) {

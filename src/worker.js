@@ -207,23 +207,63 @@ async function findNearbyStopsInDb(env, lat, lon, limit = 5, maxMeters = 5000) {
   return findNearbyStops(lat, lon, DUBLIN_STOPS, limit, maxMeters);
 }
 
-async function lookupStopName(env, stopId) {
-  if (!stopId) return null;
-  const code = String(stopId).trim();
+async function resolveCanonicalStop(env, stopId, stopName) {
+  const code = String(stopId || '').trim();
+  const name = String(stopName || '').trim();
+  if (!code && !name) return { enforced: false, stop: null };
+
   if (env?.DB) {
     try {
-      const row = await env.DB.prepare(
-        'SELECT stop_id, stop_code, stop_name FROM stops WHERE stop_code = ? OR stop_id = ? LIMIT 1'
-      )
-        .bind(code, code)
-        .first();
-      if (row?.stop_name) return row.stop_name;
+      const hasCatalog = await env.DB.prepare('SELECT 1 AS ok FROM stops LIMIT 1').first();
+      if (hasCatalog?.ok) {
+        if (code) {
+          const byCode = await env.DB.prepare(
+            'SELECT stop_id, stop_code, stop_name FROM stops WHERE stop_code = ? OR stop_id = ? LIMIT 1'
+          )
+            .bind(code, code)
+            .first();
+          if (byCode) {
+            return {
+              enforced: true,
+              stop: {
+                stop_id: String(byCode.stop_code || byCode.stop_id),
+                stop_name: byCode.stop_name
+              }
+            };
+          }
+        }
+        if (name) {
+          const byName = await env.DB.prepare(
+            'SELECT stop_id, stop_code, stop_name FROM stops WHERE lower(stop_name) = lower(?) LIMIT 1'
+          )
+            .bind(name)
+            .first();
+          if (byName) {
+            return {
+              enforced: true,
+              stop: {
+                stop_id: String(byName.stop_code || byName.stop_id),
+                stop_name: byName.stop_name
+              }
+            };
+          }
+        }
+        return { enforced: true, stop: null };
+      }
     } catch {
-      // Fall back to seed stops
+      // Fall back to seed stops if table is unavailable
     }
   }
-  const seed = DUBLIN_STOPS.find((s) => s.stop_code === code || s.stop_id === code);
-  return seed ? seed.stop_name : null;
+
+  const seed = DUBLIN_STOPS.find(
+    (s) =>
+      (code && (s.stop_code === code || s.stop_id === code)) ||
+      (name && s.stop_name.toLowerCase() === name.toLowerCase())
+  );
+  return {
+    enforced: false,
+    stop: seed ? { stop_id: String(seed.stop_code || seed.stop_id), stop_name: seed.stop_name } : null
+  };
 }
 
 async function existingReport(env, id, deviceHash) {
@@ -280,11 +320,20 @@ async function handleCreateReport(request, env, rawPayload) {
 
   const report = validation.value;
 
-  // Enrich generic "Stop 2825" names from GTFS/seed catalog when possible
-  if (report.stop_id && (!report.stop_name || report.stop_name === `Stop ${report.stop_id}`)) {
-    const resolvedName = await lookupStopName(env, report.stop_id);
-    if (resolvedName) {
-      report.stop_name = resolvedName;
+  // Validate & canonicalize stop against the official NTA/TFI GTFS stop list when populated
+  if (report.stop_id || report.stop_name) {
+    const resolved = await resolveCanonicalStop(env, report.stop_id, report.stop_name);
+    if (resolved.stop) {
+      report.stop_id = resolved.stop.stop_id;
+      report.stop_name = resolved.stop.stop_name;
+    } else if (resolved.enforced) {
+      return json(
+        {
+          ok: false,
+          error: 'Choose a valid Dublin bus stop from the canonical stop list (for example 2825).'
+        },
+        400
+      );
     }
   }
 
