@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'spot-ghost-buses-';
-const CACHE_NAME = 'spot-ghost-buses-v23';
+const CACHE_NAME = 'spot-ghost-buses-v24';
 const APP_SHELL = [
   '/',
   '/styles.css',

@@ -66,9 +66,37 @@ function saveJson(key, val) {
   }
 }
 
+function makeUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+}
+
+function timeoutSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return timeoutSignal(ms);
+  }
+  if (typeof AbortController === 'function') {
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), ms);
+    return ctrl.signal;
+  }
+  return undefined;
+}
+
 const outbox = createOutbox({
   indexedDB: window.indexedDB,
-  newId: () => crypto.randomUUID(),
+  newId: () => makeUuid(),
   readLegacy: () => {
     const rawReports = localStorage.getItem('sgb_my_reports');
     return {
@@ -616,7 +644,7 @@ async function submitReport(payload, editId = null) {
   setSubmittingState(true);
   try {
     const record = {
-      local_id: editId || crypto.randomUUID(),
+      local_id: editId || makeUuid(),
       server_id: null,
       synced: false,
       created_at: new Date().toISOString(),
@@ -642,7 +670,7 @@ async function sendToServer(record, deviceToken) {
     const res = await fetch('/api/reports', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
-      signal: AbortSignal.timeout(15000),
+      signal: timeoutSignal(15000),
       body: JSON.stringify({
         client_id: record.local_id,
         report_mode: record.report_mode,
@@ -709,7 +737,7 @@ async function initTurnstile() {
   if (turnstileInitPromise) return turnstileInitPromise;
   if (!navigator.onLine) return false;
   turnstileInitPromise = (async () => {
-    const res = await fetch('/api/health', { signal: AbortSignal.timeout(8000) });
+    const res = await fetch('/api/health', { signal: timeoutSignal(8000) });
     if (!res.ok) throw new Error('Unable to check bot-check configuration.');
     const data = await res.json();
     turnstileSiteKey = String(data.turnstile_site_key || '').trim();
@@ -768,7 +796,7 @@ async function completeCancellation(record, deviceToken) {
     res = await fetch(`/api/reports/${encodeURIComponent(record.server_id || record.local_id)}${pending ? '?pending=1' : ''}`, {
       method: 'DELETE',
       headers: { 'X-Device-Token': deviceToken },
-      signal: AbortSignal.timeout(15000)
+      signal: timeoutSignal(15000)
     });
   } catch {
     // Keep the request queued for the next connection.
@@ -1079,7 +1107,7 @@ function openMenu(tabName = 'report') {
   $('menu-toggle-btn').setAttribute('aria-expanded', 'true');
   switchTab(tabName);
   $(`tab-${tabName}`).focus();
-  window.scrollTo({ top: 0, behavior: 'instant' });
+  window.scrollTo(0, 0);
 }
 
 function closeMenu() {
@@ -1092,7 +1120,7 @@ function closeMenu() {
   $('menu-toggle-btn').setAttribute('aria-expanded', 'false');
   $('menu-toggle-btn').focus();
   updateLiveTimestamp();
-  window.scrollTo({ top: 0, behavior: 'instant' });
+  window.scrollTo(0, 0);
 }
 
 // --- Network & Install Banner ---
@@ -1196,14 +1224,40 @@ function init() {
 
   const infoModal = $('info-modal');
   const openInfo = () => {
-    if (infoModal && !infoModal.open) infoModal.showModal();
+    if (infoModal && !infoModal.open) { if (typeof infoModal.showModal === 'function') infoModal.showModal(); else infoModal.setAttribute('open', ''); }
   };
   const closeInfo = () => {
-    infoModal?.close();
+    if (infoModal) { if (typeof infoModal.close === 'function') infoModal.close(); else infoModal.removeAttribute('open'); }
   };
   if ($('info-btn')) $('info-btn').onclick = openInfo;
   if ($('info-close-btn')) $('info-close-btn').onclick = closeInfo;
   if ($('info-ok-btn')) $('info-ok-btn').onclick = closeInfo;
+  if ($('share-btn')) {
+    $('share-btn').onclick = async () => {
+      const shareUrl = 'https://spotghostbuses.com';
+      const shareData = {
+        title: 'Spot Ghost Buses — Dublin',
+        text: 'Bus vanished off TFI Live? Log Dublin ghost buses in seconds — free, no login, open data.',
+        url: shareUrl
+      };
+      if (typeof navigator.share === 'function') {
+        try {
+          await navigator.share(shareData);
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(shareUrl);
+          showToast('Link copied: ' + shareUrl);
+          return;
+        }
+      } catch {}
+      showToast('Share: ' + shareUrl);
+    };
+  }
   if (infoModal) {
     infoModal.addEventListener('click', (e) => {
       if (e.target === infoModal && (e.clientX < infoModal.getBoundingClientRect().left ||

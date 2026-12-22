@@ -84,10 +84,15 @@ a:focus-visible {
 /* Hero (Landing Page) */
 .hero {
   position: relative;
+  min-height: 100vh;
   min-height: 100svh;
-  background:
+  background-color: var(--storm-bg);
+  background-image:
     linear-gradient(180deg, rgba(11, 18, 26, 0.28) 0%, rgba(11, 18, 26, 0.05) 55%, rgba(11, 18, 26, 0.34) 100%),
-    url('/assets/stencil-storm.webp') center bottom / cover no-repeat;
+    url('/assets/stencil-storm.webp');
+  background-position: center bottom;
+  background-size: cover;
+  background-repeat: no-repeat;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -393,9 +398,14 @@ a:focus-visible {
 
 /* Menu Sheet & Secondary Pages (Uniform Storm + RTPI Amber Theme) */
 .sheet {
-  background:
+  background-color: var(--storm-bg);
+  background-image:
     linear-gradient(180deg, rgba(11, 18, 26, 0.84) 0%, rgba(11, 18, 26, 0.92) 100%),
-    url('/assets/stencil-storm.webp') center bottom / cover fixed no-repeat;
+    url('/assets/stencil-storm.webp');
+  background-position: center bottom;
+  background-size: cover;
+  background-repeat: no-repeat;
+  min-height: 100vh;
   min-height: 100svh;
   padding: 16px 16px 120px;
 }
@@ -883,6 +893,7 @@ a:focus-visible {
 
 .info-modal-backdrop::backdrop {
   background: rgba(6, 10, 16, 0.72);
+  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
 
