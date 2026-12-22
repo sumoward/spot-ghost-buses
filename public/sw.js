@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'spot-ghost-buses-';
-const CACHE_NAME = 'spot-ghost-buses-v30';
+const CACHE_NAME = 'spot-ghost-buses-v31';
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -76,4 +76,15 @@ self.addEventListener('fetch', (event) => {
       return (await cache.match(appNavigation ? '/' : request)) || Response.error();
     }
   })());
+});
+
+self.addEventListener('sync', (event) => {
+  if (event.tag !== 'sgb-outbox-sync') return;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        client.postMessage({ type: 'sgb-sync-outbox' });
+      }
+    })
+  );
 });

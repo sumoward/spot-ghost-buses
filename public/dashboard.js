@@ -8,6 +8,22 @@
   var byRouteBody = document.getElementById('by-route-body');
   var byBehaviourBody = document.getElementById('by-behaviour-body');
   var recentBody = document.getElementById('recent-body');
+  var routeFilterBar = document.getElementById('route-filter-bar');
+  var routeFilterLabel = document.getElementById('route-filter-label');
+  var copyViewLinkBtn = document.getElementById('copy-view-link-btn');
+  var activeRoute = (new URLSearchParams(window.location.search).get('route') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  if (copyViewLinkBtn) {
+    copyViewLinkBtn.addEventListener('click', function () {
+      var shareUrl = window.location.href;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(shareUrl).then(function () {
+          copyViewLinkBtn.textContent = 'Copied!';
+          setTimeout(function () { copyViewLinkBtn.textContent = 'Copy share link'; }, 1800);
+        }).catch(function () {});
+      }
+    });
+  }
 
   function fetchJson(url) {
     return fetch(url, { headers: { 'Accept': 'application/json' } }).then(function (res) {
@@ -96,8 +112,15 @@
     var tbody = el('tbody');
     rows.forEach(function (row) {
       var tr = el('tr');
-      var th = el('th', null, labelFor.value(row));
+      var th = el('th');
       th.scope = 'row';
+      if (labelFor.href) {
+        var link = el('a', null, labelFor.value(row));
+        link.href = labelFor.href(row);
+        th.appendChild(link);
+      } else {
+        th.textContent = labelFor.value(row);
+      }
       var tdCount = el('td', 'num');
       tdCount.textContent = String(row.count);
       var tdBar = el('td', 'bar-cell');
@@ -154,9 +177,20 @@
     setStatus('Loading community data…');
     main.hidden = true;
 
+    if (routeFilterBar && routeFilterLabel) {
+      if (activeRoute) {
+        routeFilterLabel.textContent = 'Filtered to Route ' + activeRoute + ' (shareable link)';
+        routeFilterBar.hidden = false;
+      } else {
+        routeFilterBar.hidden = true;
+      }
+    }
+
     Promise.all([
       fetchJson('/api/stats'),
-      fetchJson('/api/reports?limit=20')
+      activeRoute
+        ? fetchJson('/api/reports?limit=20&route=' + encodeURIComponent(activeRoute))
+        : fetchJson('/api/reports?limit=20')
     ]).then(function (results) {
       var stats = results[0];
       var reportsData = results[1];
@@ -171,7 +205,8 @@
 
       renderTotalsTable(byRouteBody, routeRows, {
         header: 'Route',
-        value: function (r) { return 'Route ' + r.route; }
+        value: function (r) { return 'Route ' + r.route; },
+        href: function (r) { return '/dashboard?route=' + encodeURIComponent(r.route); }
       });
       renderTotalsTable(byBehaviourBody, behaviourRows, {
         header: 'Behaviour',

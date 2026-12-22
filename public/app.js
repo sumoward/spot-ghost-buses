@@ -304,16 +304,27 @@ function filterCanonicalRoutes(raw, limit = 12) {
   return [...exact, ...starts, ...contains].slice(0, limit);
 }
 
-function selectCanonicalRoute(routeObj, { strike = true } = {}) {
+function syncQuickClearButtons() {
+  const rc = $('quick-route-clear');
+  if (rc && $('quick-route')) rc.hidden = !$('quick-route').value.trim();
+  const sc = $('quick-stop-clear');
+  if (sc && $('quick-stop')) sc.hidden = !$('quick-stop').value.trim();
+}
+
+function selectCanonicalRoute(routeObj, { strike = true, autoAdvance = false } = {}) {
   const code = String(routeObj?.route || routeObj || '').trim().toUpperCase();
   if (!code) return;
   const prev = $('route')?.value?.trim().toUpperCase() || '';
   setRouteValue(code);
   if (prev !== code && $('direction')) $('direction').value = '';
   hideStopSuggestions();
+  syncQuickClearButtons();
   if (strike && code !== lastLightningRoute) {
     lastLightningRoute = code;
     triggerLightningStrike();
+  }
+  if (autoAdvance && $('home-screen') && !$('home-screen').hidden && $('quick-stop') && !$('quick-stop').value.trim()) {
+    try { $('quick-stop').focus({ preventScroll: true }); } catch {}
   }
 }
 
@@ -345,9 +356,9 @@ function renderRouteSuggestions(containerId, routes) {
     btn.appendChild(title);
     btn.onmousedown = (e) => {
       e.preventDefault();
-      selectCanonicalRoute(r);
+      selectCanonicalRoute(r, { autoAdvance: containerId === 'quick-route-suggestions' });
     };
-    btn.onclick = () => selectCanonicalRoute(r);
+    btn.onclick = () => selectCanonicalRoute(r, { autoAdvance: containerId === 'quick-route-suggestions' });
     el.appendChild(btn);
   }
   el.hidden = false;
@@ -381,6 +392,7 @@ function selectCanonicalStop(stop) {
   if ($('quick-stop')) $('quick-stop').value = code || name;
   renderQuickStopHint(code || name);
   hideStopSuggestions();
+  syncQuickClearButtons();
 }
 
 function renderStopSuggestions(containerId, stops) {
@@ -1002,6 +1014,11 @@ async function submitReport(payload, editId = null) {
     await reloadReports({ notify: true });
     showToast(navigator.onLine ? 'Report saved on this device — sending…' :
       'Saved offline — will sync when you reconnect.', { undoLocalId: record.local_id });
+    if (!navigator.onLine && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.sync?.register?.('sgb-outbox-sync'))
+        .catch(() => {});
+    }
     void syncOutbox({ feedbackId: record.local_id, retryChallenge: true });
     return true;
   } catch {
@@ -1586,6 +1603,31 @@ function init() {
     $('quick-stop').value = usualJourney.stop_id || usualJourney.stop_name || '';
     renderQuickStopHint($('quick-stop').value);
   }
+  syncQuickClearButtons();
+
+  if ($('quick-route-clear')) {
+    $('quick-route-clear').onclick = () => {
+      $('quick-route').value = '';
+      $('route').value = '';
+      $('direction').value = '';
+      lastLightningRoute = '';
+      renderDirectionChips('');
+      hideStopSuggestions();
+      syncQuickClearButtons();
+      $('quick-route').focus({ preventScroll: true });
+    };
+  }
+  if ($('quick-stop-clear')) {
+    $('quick-stop-clear').onclick = () => {
+      $('quick-stop').value = '';
+      $('stop-name').value = '';
+      $('stop-id').value = '';
+      renderQuickStopHint('');
+      hideStopSuggestions();
+      syncQuickClearButtons();
+      $('quick-stop').focus({ preventScroll: true });
+    };
+  }
 
   $('menu-toggle-btn').onclick = () => openMenu('report');
   $('menu-close-btn').onclick = closeMenu;
@@ -1874,6 +1916,7 @@ function init() {
     renderDirectionChips(val);
     renderRouteSuggestions('quick-route-suggestions', filterCanonicalRoutes(val, 10));
     void ensureCanonicalRoutesLoaded();
+    syncQuickClearButtons();
 
     if (routeLightningTimer) clearTimeout(routeLightningTimer);
     if (isValidRoute(normalizeRouteInput(nextRoute)) && nextRoute !== lastLightningRoute) {
@@ -1895,6 +1938,7 @@ function init() {
     $('stop-name').value = resolved && !resolved.invalid ? resolved.stop_name : '';
     $('stop-id').value = resolved && !resolved.invalid ? (resolved.stop_id || '') : '';
     scheduleStopSearch(e.target.value, 'quick-stop-suggestions');
+    syncQuickClearButtons();
   });
 
   $('quick-gps-btn').onclick = toggleGps;
@@ -2163,6 +2207,11 @@ function init() {
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data?.type === 'sgb-sync-outbox') {
+        void syncOutbox({ retryChallenge: true });
+      }
+    });
   }
 
   // Pre-warm the canonical 778-route catalogue on idle for instant dropdown opens & offline cache

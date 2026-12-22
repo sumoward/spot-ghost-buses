@@ -449,6 +449,25 @@ async function handleCreateReport(request, env, rawPayload) {
     );
   }
 
+  // Per-device short burst protection (prevents IP-rotating spam from one device token)
+  const burstLimit = Math.max(1, Number(env?.DEVICE_BURST_LIMIT || 8));
+  const burstWindowMins = Math.max(1, Number(env?.DEVICE_BURST_WINDOW_MINUTES || 10));
+  if (deviceToken && burstLimit < maxPerHour) {
+    const burstSince = new Date(now.getTime() - burstWindowMins * 60 * 1000).toISOString();
+    const burstRow = await env.DB.prepare(
+      'SELECT COUNT(*) AS cnt FROM reports WHERE device_token_hash = ? AND created_at >= ?'
+    )
+      .bind(device_token_hash, burstSince)
+      .first();
+    if (Number(burstRow?.cnt || 0) >= burstLimit) {
+      return json(
+        { ok: false, error: 'Too many reports from this device in a short time. Please wait a few minutes.' },
+        429,
+        { 'Retry-After': String(burstWindowMins * 60) }
+      );
+    }
+  }
+
   const dedupe_key = buildDedupeKey({
     route: report.route,
     stop_name: report.stop_name,
@@ -940,6 +959,19 @@ export default {
       const headers = new Headers(assetRes.headers);
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
         if (!headers.has(k)) headers.set(k, v);
+      }
+      if (!headers.has('Content-Security-Policy')) {
+        headers.set('Content-Security-Policy', HTML_CSP);
+      }
+      const routeParam = (url.searchParams.get('route') || '').trim().toUpperCase();
+      if (routeParam && /^[A-Z0-9]{1,8}$/.test(routeParam)) {
+        const safeRoute = routeParam.replace(/[^A-Z0-9]/g, '');
+        const html = (await assetRes.text())
+          .replace(
+            '<title>Dashboard · Spot Ghost Buses</title>',
+            `<title>Route ${safeRoute} Ghost Buses · Spot Ghost Buses</title>\n  <meta property="og:title" content="Route ${safeRoute} Ghost Buses — Dublin Community Tally">\n  <meta property="og:description" content="Live community-submitted ghost bus sightings for Dublin Bus Route ${safeRoute}. Open data, separate from official NTA statistics.">\n  <meta property="og:image" content="https://spotghostbuses.com/assets/og-preview.png">`
+          );
+        return new Response(html, { status: assetRes.status, statusText: assetRes.statusText, headers });
       }
       return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
     }

@@ -219,8 +219,17 @@
     <p class="notice" role="note">
       All figures on this page are <strong>community reports</strong> submitted by users.
       They are <strong>not official NTA cancellation statistics</strong> and should not be
-      treated as authoritative.
+      treated as authoritative. Compare with verified Freedom of Information records at
+      <a href="https://github.com/sumoward/dublin-ghost-buses" target="_blank" rel="noopener noreferrer">dublin-ghost-buses</a>.
     </p>
+
+    <div id="route-filter-bar" class="notice" hidden style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+      <span id="route-filter-label"></span>
+      <span style="display:flex; gap:8px;">
+        <button type="button" id="copy-view-link-btn" style="padding:4px 10px; border-radius:8px; border:2px solid #111; background:#ffd400; font-weight:700; cursor:pointer;">Copy share link</button>
+        <a href="/dashboard" style="padding:4px 10px; border-radius:8px; border:2px solid #111; background:#fff; text-decoration:none;">Show all routes</a>
+      </span>
+    </div>
 
     <div id="status" class="status-box" role="status" aria-live="polite">
       Loading community data…

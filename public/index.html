@@ -53,7 +53,7 @@
               <input
                 id="quick-route"
                 name="quick_route"
-                class="quick-stop-input"
+                class="quick-stop-input has-clear"
                 placeholder="e.g. 14, C1"
                 autocomplete="off"
                 autocapitalize="characters"
@@ -61,6 +61,7 @@
                 spellcheck="false"
                 enterkeyhint="done"
               >
+              <button type="button" class="input-clear-btn" id="quick-route-clear" aria-label="Clear bus route" hidden>×</button>
               <div class="stop-suggestions" id="quick-route-suggestions" role="listbox" aria-label="Matching Dublin bus routes" hidden></div>
             </div>
           </div>
@@ -80,7 +81,7 @@
               <input
                 id="quick-stop"
                 name="quick_stop"
-                class="quick-stop-input"
+                class="quick-stop-input has-clear"
                 list="stop-datalist"
                 placeholder="e.g. 2825"
                 autocomplete="off"
@@ -88,6 +89,7 @@
                 spellcheck="false"
                 enterkeyhint="done"
               >
+              <button type="button" class="input-clear-btn" id="quick-stop-clear" aria-label="Clear bus stop" hidden>×</button>
               <div class="stop-suggestions" id="quick-stop-suggestions" role="listbox" aria-label="Matching Dublin bus stops" hidden></div>
             </div>
           </div>

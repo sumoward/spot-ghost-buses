@@ -291,6 +291,35 @@ a:focus-visible {
   width: 100%;
 }
 
+.quick-stop-input.has-clear {
+  padding-right: 34px;
+}
+
+.input-clear-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(251, 191, 36, 0.18);
+  color: var(--amber-soft);
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.input-clear-btn:hover {
+  background: rgba(251, 191, 36, 0.32);
+}
+
 .stop-suggestions {
   position: absolute;
   left: 0;

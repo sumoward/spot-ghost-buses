@@ -545,4 +545,25 @@ describe('Cloudflare Worker API', () => {
     );
     expect(nonCanonicalRoute.status).toBe(400);
   });
+
+  it('enforces per-device burst cap even across rotating IPs', async () => {
+    const env = makeEnv({ RATE_LIMIT_PER_HOUR: '20', DEVICE_BURST_LIMIT: '2', DEVICE_BURST_WINDOW_MINUTES: '10' });
+    const send = (ip, route) =>
+      worker.fetch(
+        new Request('https://spotghostbuses.com/api/reports', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'CF-Connecting-IP': ip,
+            'X-Device-Token': 'burst-device-1'
+          },
+          body: JSON.stringify({ route, stop_name: 'Dundrum', behaviour: 'disappeared' })
+        }),
+        env
+      );
+    expect((await send('198.51.100.1', '14')).status).toBe(201);
+    expect((await send('198.51.100.2', '15')).status).toBe(201);
+    const burstBlocked = await send('198.51.100.3', '16');
+    expect(burstBlocked.status).toBe(429);
+  });
 });
