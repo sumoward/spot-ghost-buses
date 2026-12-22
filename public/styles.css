@@ -299,6 +299,8 @@ a:focus-visible {
   z-index: 60;
   max-height: 220px;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   background: rgba(8, 14, 22, 0.98);
   border: 1.5px solid var(--border-strong);
   border-radius: 12px;
@@ -353,7 +355,8 @@ a:focus-visible {
 .stops-modal-card {
   display: flex;
   flex-direction: column;
-  max-height: min(78vh, 580px);
+  max-height: min(72vh, 560px);
+  max-height: min(72dvh, 560px);
   gap: 10px;
 }
 
@@ -371,7 +374,8 @@ a:focus-visible {
   border: 1.5px solid var(--border-strong);
   background: var(--surface-input);
   color: var(--amber-soft);
-  font-size: 0.96rem;
+  font-size: 1rem;
+  -webkit-appearance: none;
 }
 
 .stops-modal-filter-row {
@@ -384,6 +388,8 @@ a:focus-visible {
 .stops-modal-list {
   flex: 1 1 auto;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -663,6 +669,8 @@ a:focus-visible {
 .field select,
 .field textarea {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 46px;
   padding: 10px 12px;
   border: 1.5px solid var(--border);
@@ -997,8 +1005,9 @@ a:focus-visible {
 }
 
 .info-modal-backdrop {
-  width: min(420px, calc(100% - 40px));
-  max-height: calc(100% - 40px);
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  margin: max(16px, env(safe-area-inset-top)) auto auto;
   background: transparent;
   border: 0;
   color: inherit;

@@ -1390,15 +1390,17 @@ async function refreshPublicTally() {
 
 // --- Menu drawer ---
 function openMenu(tabName = 'report') {
+  hideStopSuggestions();
   $('home-screen').hidden = true;
   $('menu-sheet').hidden = false;
   $('menu-toggle-btn').setAttribute('aria-expanded', 'true');
   switchTab(tabName);
-  $(`tab-${tabName}`).focus();
+  try { $(`tab-${tabName}`).focus({ preventScroll: true }); } catch {}
   window.scrollTo(0, 0);
 }
 
 function closeMenu() {
+  hideStopSuggestions();
   if (editingReport) {
     editingReport = null;
     setReportMode($('report-mode').value);
@@ -1406,7 +1408,7 @@ function closeMenu() {
   $('menu-sheet').hidden = true;
   $('home-screen').hidden = false;
   $('menu-toggle-btn').setAttribute('aria-expanded', 'false');
-  $('menu-toggle-btn').focus();
+  try { $('menu-toggle-btn').focus({ preventScroll: true }); } catch {}
   updateLiveTimestamp();
   window.scrollTo(0, 0);
 }
@@ -1612,7 +1614,7 @@ function init() {
       else routesModal.setAttribute('open', '');
     }
     void loadRoutesModal('');
-    if (searchInput) searchInput.focus();
+    if (searchInput) { try { searchInput.focus({ preventScroll: true }); } catch {} }
   }
 
   if ($('quick-routes-list-btn')) $('quick-routes-list-btn').onclick = openRoutesModal;
@@ -1727,7 +1729,7 @@ function init() {
       else stopsModal.setAttribute('open', '');
     }
     void loadStopsModal('');
-    if (searchInput) searchInput.focus();
+    if (searchInput) { try { searchInput.focus({ preventScroll: true }); } catch {} }
   }
 
   if ($('quick-stops-list-btn')) $('quick-stops-list-btn').onclick = openStopsModal;
@@ -1752,6 +1754,14 @@ function init() {
           e.clientY > stopsModal.getBoundingClientRect().bottom)) closeStopsModal();
     });
   }
+
+  // Close route/stop suggestion dropdowns only when tapping outside a picker (preserves iOS touch scrolling inside dropdowns)
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target?.closest?.('.stop-picker')) hideStopSuggestions();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideStopSuggestions();
+  });
 
   $('quick-route').addEventListener('focus', async (e) => {
     renderRouteSuggestions('quick-route-suggestions', filterCanonicalRoutes(e.target.value, 10));
@@ -1780,7 +1790,6 @@ function init() {
       lastLightningRoute = '';
     }
   });
-  $('quick-route').addEventListener('blur', () => setTimeout(hideStopSuggestions, 150));
 
   $('quick-stop').addEventListener('focus', (e) => {
     scheduleStopSearch(e.target.value, 'quick-stop-suggestions');
@@ -1792,7 +1801,6 @@ function init() {
     $('stop-id').value = resolved && !resolved.invalid ? (resolved.stop_id || '') : '';
     scheduleStopSearch(e.target.value, 'quick-stop-suggestions');
   });
-  $('quick-stop').addEventListener('blur', () => setTimeout(hideStopSuggestions, 150));
 
   $('quick-gps-btn').onclick = toggleGps;
 
@@ -1877,7 +1885,6 @@ function init() {
     renderRouteSuggestions('route-suggestions', filterCanonicalRoutes(val, 10));
     void ensureCanonicalRoutesLoaded();
   });
-  $('route').addEventListener('blur', () => setTimeout(hideStopSuggestions, 150));
   $('stop-name').addEventListener('focus', (e) => {
     scheduleStopSearch(e.target.value, 'stop-suggestions');
   });
@@ -1888,7 +1895,6 @@ function init() {
     renderQuickStopHint($('quick-stop').value);
     scheduleStopSearch(e.target.value, 'stop-suggestions');
   });
-  $('stop-name').addEventListener('blur', () => setTimeout(hideStopSuggestions, 150));
 
   document.querySelectorAll('[data-preset]').forEach((btn) => {
     btn.onclick = () => {

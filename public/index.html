@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Spot Ghost Buses — Report Dublin Ghost Buses</title>
   <meta name="description" content="Report Dublin ghost buses in minimal taps — live at the bus stop or later. Free, privacy-first, open community evidence.">
   <meta property="og:type" content="website">
@@ -55,6 +55,10 @@
                 class="quick-stop-input"
                 placeholder="e.g. 14, C1"
                 autocomplete="off"
+                autocapitalize="characters"
+                autocorrect="off"
+                spellcheck="false"
+                enterkeyhint="done"
               >
               <div class="stop-suggestions" id="quick-route-suggestions" role="listbox" aria-label="Matching Dublin bus routes" hidden></div>
             </div>
@@ -79,6 +83,9 @@
                 list="stop-datalist"
                 placeholder="e.g. 2825"
                 autocomplete="off"
+                autocorrect="off"
+                spellcheck="false"
+                enterkeyhint="done"
               >
               <div class="stop-suggestions" id="quick-stop-suggestions" role="listbox" aria-label="Matching Dublin bus stops" hidden></div>
             </div>
@@ -129,7 +136,7 @@
         <button type="button" class="quick-gps-link" id="routes-modal-close-btn" aria-label="Close">×</button>
       </div>
       <div class="stops-modal-controls">
-        <input id="routes-modal-search" class="stops-modal-search" placeholder="Search route or destination (e.g. 14, C1, Dundrum)" autocomplete="off">
+        <input type="search" id="routes-modal-search" class="stops-modal-search" placeholder="Search route or destination (e.g. 14, C1, Dundrum)" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
       </div>
       <div class="stops-modal-list" id="routes-modal-list" role="listbox" aria-label="Canonical Dublin bus routes"></div>
     </div>
@@ -142,7 +149,7 @@
         <button type="button" class="quick-gps-link" id="stops-modal-close-btn" aria-label="Close">×</button>
       </div>
       <div class="stops-modal-controls">
-        <input id="stops-modal-search" class="stops-modal-search" placeholder="Search stop # or street (e.g. 2825, Dundrum)" autocomplete="off">
+        <input type="search" id="stops-modal-search" class="stops-modal-search" placeholder="Search stop # or street (e.g. 2825, Dundrum)" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
         <div class="stops-modal-filter-row" id="stops-modal-filter-row" hidden>
           <span class="muted" id="stops-modal-filter-label"></span>
           <button type="button" class="quick-gps-link" id="stops-modal-all-btn">Show all stops</button>
@@ -222,7 +229,7 @@
                 <button type="button" class="quick-gps-link" id="routes-list-btn">Browse routes</button>
               </div>
               <div class="stop-picker">
-                <input id="route" name="route" placeholder="e.g. 14, 15, 39A, C1" autocomplete="off">
+                <input id="route" name="route" placeholder="e.g. 14, 15, 39A, C1" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done">
                 <div class="stop-suggestions" id="route-suggestions" role="listbox" aria-label="Matching Dublin bus routes" hidden></div>
               </div>
               <div class="chip-row" id="route-chips" aria-label="Common Dublin routes"></div>
@@ -234,7 +241,7 @@
                 <button type="button" class="quick-gps-link" id="stops-list-btn">Browse stops</button>
               </div>
               <div class="stop-picker">
-                <input id="stop-name" name="stop_name" list="stop-datalist" placeholder="e.g. 2825 or Ballinteer (Broadford Rd)" autocomplete="off">
+                <input id="stop-name" name="stop_name" list="stop-datalist" placeholder="e.g. 2825 or Ballinteer (Broadford Rd)" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
                 <div class="stop-suggestions" id="stop-suggestions" role="listbox" aria-label="Matching Dublin bus stops" hidden></div>
               </div>
               <datalist id="stop-datalist"></datalist>
