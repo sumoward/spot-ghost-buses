@@ -100,10 +100,8 @@ publishing community evidence and preventing abuse.
 
 ## Contact
 
-Email: **privacy@spotghostbuses.ie**
-
-> ⚠ **TODO:** this email address is a placeholder. Replace it with the real monitored contact address
-> (in this file and `public/privacy.html`) before the site goes live.
+- Email: **privacy@spotghostbuses.com**
+- GitHub issues (takedown or correction requests): https://github.com/sumoward/spot-ghost-buses/issues
 
 ## Changes
 

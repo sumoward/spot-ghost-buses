@@ -45,15 +45,17 @@ Verified 21 December 2026: `GET /api/stats` and `GET /api/reports` are implement
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/llms.txt` | none | AI-agent instructions (text/plain) |
-| GET | `/api/health` | none | Liveness + config flags |
-| GET | `/api/routes` | none | Route catalogue |
+| GET | `/privacy` | none | Plain-English GDPR privacy notice (`privacy.html`) |
+| GET | `/api/health` | none | Liveness + config flags + active DB `feed_version` |
+| GET | `/api/routes` | none | Route catalogue (with CORS + inferred directions) |
+| GET | `/api/stops/catalogue` | none | Full canonical stop catalogue (1-day cache + CORS) |
 | GET | `/api/stops/nearby` | none | Nearest stops to a coordinate |
-| GET | `/api/stops/search` | none | Stop search |
+| GET | `/api/stops/search` | none | Stop search (optional `q`, `route`, `limit`) |
 | POST | `/api/reports` | Turnstile (optional) | Create report (JSON) |
 | GET | `/api/reports` | none | Query approved reports |
 | DELETE | `/api/reports/{id}` | `X-Device-Token` | Undo/withdraw own report |
 | POST | `/api/agent` | Turnstile (optional) | Create report from one-line `GHOST …` text |
-| GET | `/api/stats` | none | Aggregates of approved reports |
+| GET | `/api/stats` | none | Aggregates of approved reports (optional `?route=`) |
 | GET | `/api/export.json` | none | Bulk JSON export (CC BY 4.0) |
 | GET | `/api/export.csv` | none | Bulk CSV export (CC BY 4.0) |
 | GET | `/api/admin/reports` | `Authorization: Bearer <ADMIN_TOKEN>` | List reports by status |
@@ -65,7 +67,7 @@ Verified 21 December 2026: `GET /api/stats` and `GET /api/reports` are implement
 
 ### 3.1 `GET /api/health`
 
-No DB required for the route itself; probes `SELECT 1` if `env.DB` is bound.
+No DB required for the route itself; probes `SELECT 1` and active `feed_version` if `env.DB` is bound.
 
 ```json
 {
@@ -79,7 +81,7 @@ No DB required for the route itself; probes `SELECT 1` if `env.DB` is bound.
 }
 ```
 
-`submissions_paused` / `auto_approve` reflect env vars (`SUBMISSIONS_PAUSED`, `AUTO_APPROVE`, case-insensitive `"true"`). `feed_version` is the constant `FEED_VERSION` from `src/lib/dublin-data.js` (currently the seed value; a GTFS re-import would change it — **UNVERIFIED** what production serves).
+`submissions_paused` / `auto_approve` reflect env vars (`SUBMISSIONS_PAUSED`, `AUTO_APPROVE`, case-insensitive `"true"`). `feed_version` reflects the latest `feed_version` imported into D1 (`stops`/`routes`), falling back to `FEED_VERSION` from `src/lib/dublin-data.js`.
 
 ### 3.2 `GET /api/routes`
 
@@ -87,9 +89,17 @@ No DB required for the route itself; probes `SELECT 1` if `env.DB` is bound.
 { "ok": true, "feed_version": "…", "routes": [ { "route": "14", "name": "…", "directions": ["…", "…"] } ] }
 ```
 
-Served from imported D1 routes when present, with seed directions for known routes and a feed version; otherwise returns the built-in seed.
+Served from imported D1 routes when present (in-isolate cached, CORS-enabled), with seed directions for known routes and directions inferred from `route_long_name` for other GTFS routes; otherwise returns the built-in seed.
 
-### 3.3 `GET /api/stops/nearby?lat=&lon=`
+### 3.3 `GET /api/stops/catalogue`
+
+```json
+{ "ok": true, "feed_version": "…", "stops": [ { "stop_id": "2825", "stop_code": "2825", "stop_name": "…", "lat": 53.2782, "lon": -6.2564, "routes": ["14","16","74"] } ] }
+```
+
+Returns the full canonical stop catalogue from D1 (in-isolate cached, `Cache-Control: public, max-age=86400`, CORS-enabled) for offline search, stop modals, and city-wide GPS nearby matching; falls back to `DUBLIN_STOPS` seed when D1 has no imported stops.
+
+### 3.4 `GET /api/stops/nearby?lat=&lon=`
 
 - `lat`, `lon` must be finite numbers, else `400 { ok:false, error:"Provide valid lat and lon query parameters." }`.
 - Catalog: D1 `stops` table (`routes_hint` split into `routes[]`); falls back to built-in `DUBLIN_STOPS` seed on empty/failed query.
@@ -99,13 +109,13 @@ Served from imported D1 routes when present, with seed directions for known rout
 { "ok": true, "stops": [ { "stop_id": "2825", "stop_code": "2825", "stop_name": "…", "lat": 53.2782, "lon": -6.2564, "routes": ["14","16","74"], "distance_m": 123 } ] }
 ```
 
-### 3.4 `GET /api/stops/search?q=`
+### 3.5 `GET /api/stops/search?q=&route=&limit=`
 
-- Matches case-insensitively against `stop_name`, `stop_code`/`stop_id`, and route text. Empty/missing `q` returns the first 10 catalog stops.
-- Returns up to **10** stops, same shape as §3.3 minus `distance_m`.
+- Matches case-insensitively against `stop_name`, `stop_code`/`stop_id`, and optional canonical `route` filter.
+- Returns up to `limit` (default 10, max 50) stops, same shape as §3.4 minus `distance_m`.
 - No error path for bad `q` (always `200`).
 
-### 3.5 `GET /llms.txt`
+### 3.6 `GET /llms.txt`
 
 `text/plain` agent instructions (endpoint list, one-line format, allowed behaviours). Generated from the request origin.
 
