@@ -6,7 +6,14 @@ import { readFileSync } from 'node:fs';
 function createTestDb() {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
-  for (const migration of ['0001_init.sql', '0002_indexes.sql', '0004_report_cancellations.sql', '0005_report_cancellation_limits.sql']) {
+  for (const migration of [
+    '0001_init.sql',
+    '0002_indexes.sql',
+    '0004_report_cancellations.sql',
+    '0005_report_cancellation_limits.sql',
+    '0006_stops_search_indexes.sql',
+    '0007_routes_upper_index.sql'
+  ]) {
     db.exec(readFileSync(new URL(`../migrations/${migration}`, import.meta.url), 'utf8'));
   }
 
@@ -565,5 +572,61 @@ describe('Cloudflare Worker API', () => {
     expect((await send('198.51.100.2', '15')).status).toBe(201);
     const burstBlocked = await send('198.51.100.3', '16');
     expect(burstBlocked.status).toBe(429);
+  });
+
+  it('filters /api/stats by route, validates route param, and serves /api/stops/catalogue, /privacy, and dynamic health feed_version', async () => {
+    const env = makeEnv({
+      ASSETS: {
+        fetch: async (req) => new Response(`asset:${new URL(req.url).pathname}`, { status: 200, headers: { 'Content-Type': 'text/html' } })
+      }
+    });
+
+    await worker.fetch(new Request('https://spotghostbuses.com/api/reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.10' },
+      body: JSON.stringify({ route: '14', stop_name: 'Dundrum', behaviour: 'disappeared' })
+    }), env);
+    await worker.fetch(new Request('https://spotghostbuses.com/api/reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.11' },
+      body: JSON.stringify({ route: '15', stop_name: 'Rathmines', behaviour: 'never_came' })
+    }), env);
+
+    const filteredRes = await worker.fetch(new Request('https://spotghostbuses.com/api/stats?route=14'), env);
+    expect(filteredRes.status).toBe(200);
+    const filteredJson = await filteredRes.json();
+    expect(filteredJson.route_filter).toBe('14');
+    expect(filteredJson.total_approved_reports).toBe(1);
+    expect(filteredJson.by_stop).toEqual([{ stop: 'Dundrum', count: 1 }]);
+    expect(filteredJson.by_route.length).toBe(2);
+
+    const invalidRouteRes = await worker.fetch(new Request('https://spotghostbuses.com/api/stats?route=bad!route!'), env);
+    expect(invalidRouteRes.status).toBe(400);
+
+    // Stops catalogue fallback when DB has no stops
+    const seedCatRes = await worker.fetch(new Request('https://spotghostbuses.com/api/stops/catalogue'), env);
+    expect(seedCatRes.status).toBe(200);
+    expect(seedCatRes.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    const seedCat = await seedCatRes.json();
+    expect(seedCat.ok).toBe(true);
+    expect(seedCat.stops.length).toBeGreaterThan(0);
+
+    // Populated stops catalogue + health feed_version
+    await env.DB.prepare(
+      `INSERT INTO stops (stop_id, stop_code, stop_name, lat, lon, routes_hint, feed_version)
+       VALUES ('8220DB002825', '2825', 'Ballinteer (Broadford Rd)', 53.2797, -6.2564, '14,16', 'tfi-2026-12')`
+    ).run();
+    const dbCat = await (await worker.fetch(new Request('https://spotghostbuses.com/api/stops/catalogue'), makeEnv({ DB: env.DB }))).json();
+    expect(dbCat.feed_version).toBe('tfi-2026-12');
+    expect(dbCat.stops[0].stop_code).toBe('2825');
+    expect(dbCat.stops[0].routes).toEqual(['14', '16']);
+
+    const healthJson = await (await worker.fetch(new Request('https://spotghostbuses.com/api/health'), env)).json();
+    expect(healthJson.feed_version).toBe('tfi-2026-12');
+
+    // /privacy serves privacy.html via ASSETS
+    const privacyRes = await worker.fetch(new Request('https://spotghostbuses.com/privacy'), env);
+    expect(privacyRes.status).toBe(200);
+    expect(await privacyRes.text()).toBe('asset:/privacy.html');
   });
 });

@@ -153,7 +153,9 @@ await readCsvStream(stopsPath, (row, headers) => {
   const stopCode = stopCodeIdx >= 0 && row[stopCodeIdx] ? row[stopCodeIdx] : stopId;
   const stopName = row[headers.indexOf('stop_name')];
   const hints = stopRoutes.has(stopId)
-    ? Array.from(stopRoutes.get(stopId)).sort().slice(0, 12).join(',')
+    ? Array.from(stopRoutes.get(stopId))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+        .join(',')
     : '';
   console.log(
     `INSERT OR REPLACE INTO stops (stop_id, stop_code, stop_name, lat, lon, routes_hint, feed_version) VALUES (${sqlStr(stopId)}, ${sqlStr(stopCode)}, ${sqlStr(stopName)}, ${lat}, ${lon}, ${sqlStr(hints)}, ${sqlStr(feedVersion)});`
