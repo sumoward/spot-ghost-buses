@@ -16,11 +16,16 @@
   if (copyViewLinkBtn) {
     copyViewLinkBtn.addEventListener('click', function () {
       var shareUrl = window.location.href;
+      var markCopied = function () {
+        copyViewLinkBtn.textContent = 'Copied!';
+        setTimeout(function () { copyViewLinkBtn.textContent = 'Copy share link'; }, 1800);
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(shareUrl).then(function () {
-          copyViewLinkBtn.textContent = 'Copied!';
-          setTimeout(function () { copyViewLinkBtn.textContent = 'Copy share link'; }, 1800);
-        }).catch(function () {});
+        navigator.clipboard.writeText(shareUrl).then(markCopied).catch(function () {
+          window.prompt('Copy share link:', shareUrl);
+        });
+      } else {
+        window.prompt('Copy share link:', shareUrl);
       }
     });
   }
@@ -79,7 +84,8 @@
     if (!iso) return '';
     var d = new Date(iso);
     if (isNaN(d.getTime())) return String(iso);
-    return d.toLocaleString(undefined, {
+    return d.toLocaleString('en-IE', {
+      timeZone: 'Europe/Dublin',
       year: 'numeric', month: 'short', day: 'numeric',
       hour: '2-digit', minute: '2-digit'
     });
@@ -95,6 +101,7 @@
 
     var table = el('table');
     var caption = el('caption', null, 'Counts are community reports, not official statistics.');
+    table.appendChild(caption);
     var thead = el('thead');
     var headRow = el('tr');
     var th1 = el('th', null, labelFor.header);
@@ -186,8 +193,19 @@
       }
     }
 
+    var totalLbl = totalCountEl && totalCountEl.parentElement
+      ? totalCountEl.parentElement.querySelector('.lbl')
+      : null;
+    if (totalLbl) {
+      totalLbl.textContent = activeRoute
+        ? 'approved community reports for Route ' + activeRoute
+        : 'community reports recorded (all approved reports)';
+    }
+
     Promise.all([
-      fetchJson('/api/stats'),
+      activeRoute
+        ? fetchJson('/api/stats?route=' + encodeURIComponent(activeRoute))
+        : fetchJson('/api/stats'),
       activeRoute
         ? fetchJson('/api/reports?limit=20&route=' + encodeURIComponent(activeRoute))
         : fetchJson('/api/reports?limit=20')

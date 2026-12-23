@@ -35,6 +35,7 @@ body {
 }
 
 body {
+  overflow-x: hidden;
   overflow-x: clip;
 }
 
@@ -100,7 +101,11 @@ a:focus-visible {
   flex-direction: column;
   justify-content: flex-start;
   gap: 8px;
-  padding: 10px 14px 24px;
+  padding:
+    max(12px, calc(env(safe-area-inset-top, 0px) + 8px))
+    max(14px, env(safe-area-inset-right, 0px))
+    calc(76px + env(safe-area-inset-bottom, 0px))
+    max(14px, env(safe-area-inset-left, 0px));
 }
 
 .hero-top {
@@ -361,7 +366,8 @@ a:focus-visible {
 }
 
 .stop-suggestion-btn:hover,
-.stop-suggestion-btn:focus-visible {
+.stop-suggestion-btn:focus-visible,
+.stop-suggestion-btn.is-active {
   background: rgba(251, 191, 36, 0.14);
   border-color: var(--border-strong);
   outline: none;
@@ -578,7 +584,11 @@ a:focus-visible {
   background-repeat: no-repeat;
   min-height: 100vh;
   min-height: 100svh;
-  padding: 16px 16px 120px;
+  padding:
+    max(16px, calc(env(safe-area-inset-top, 0px) + 10px))
+    max(16px, env(safe-area-inset-right, 0px))
+    calc(120px + env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
 }
 
 .container {
@@ -1056,9 +1066,14 @@ a:focus-visible {
 }
 
 .info-modal-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 90;
   width: min(420px, calc(100% - 32px));
   max-height: calc(100% - 32px);
-  margin: max(16px, env(safe-area-inset-top)) auto auto;
+  margin: max(16px, env(safe-area-inset-top, 0px)) auto auto;
   background: transparent;
   border: 0;
   color: inherit;
@@ -1104,6 +1119,10 @@ a:focus-visible {
 /* Stormy lightning strike overlay */
 .lightning-layer {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   pointer-events: none;
   overflow: hidden;
@@ -1118,6 +1137,10 @@ a:focus-visible {
 
 .lightning-flash {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   background: radial-gradient(circle at 50% 25%, rgba(235, 248, 255, 0.85), rgba(165, 215, 255, 0.35) 55%, rgba(15, 25, 36, 0) 88%);
   opacity: 0;
@@ -1212,6 +1235,28 @@ a:focus-visible {
     border-radius: 22px;
     border: 1.5px solid var(--border);
     box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* Landscape mobile phones & split-screen viewports: prevent fixed FAB bar overlap */
+@media (max-height: 540px) and (orientation: landscape) {
+  .hero {
+    min-height: auto;
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  }
+  .bottom-left-bar {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    max-width: 520px;
+    width: 100%;
+    margin: 6px auto 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .quick-fields-grid {
+    grid-template-columns: 1fr;
   }
 }
 

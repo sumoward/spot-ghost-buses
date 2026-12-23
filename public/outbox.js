@@ -19,6 +19,9 @@ function createMemoryFallback({ readLegacy, newId }) {
   } catch {
     // Ignore storage access errors in Safari Private Browsing
   }
+  if (!legacy?.deviceToken && typeof newId !== 'function') {
+    throw new Error('Report storage is unavailable on this device.');
+  }
   const deviceToken = legacy?.deviceToken || newId();
   const map = new Map();
   if (Array.isArray(legacy?.reports)) {

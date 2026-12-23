@@ -139,10 +139,19 @@ const outbox = createOutbox({
   newId: () => makeUuid(),
   readLegacy: () => {
     const rawReports = localStorage.getItem('sgb_my_reports');
+    let reports = [];
+    if (rawReports) {
+      try {
+        const parsed = JSON.parse(rawReports);
+        if (Array.isArray(parsed)) reports = parsed;
+      } catch {
+        reports = [];
+      }
+    }
     return {
       rawReports,
       deviceToken: localStorage.getItem('sgb_device_token'),
-      reports: rawReports ? JSON.parse(rawReports) : []
+      reports
     };
   },
   clearLegacy: ({ rawReports }, deviceToken) => {
@@ -209,6 +218,22 @@ function formatReportTitle(r) {
   return stopLabel || 'Ghost bus';
 }
 
+function setChildren(el, ...nodes) {
+  if (!el) return;
+  if (typeof el.replaceChildren === 'function') {
+    el.replaceChildren(...nodes);
+    return;
+  }
+  while (el.firstChild) el.removeChild(el.firstChild);
+  for (const node of nodes) {
+    el.appendChild(typeof node === 'string' ? document.createTextNode(node) : node);
+  }
+}
+
+function getStopPool() {
+  return [...dynamicStops, ...catalogueStops, ...SEED_STOPS];
+}
+
 function resolveStopInput(raw) {
   const cleaned = String(raw || '').trim();
   if (!cleaned) return null;
@@ -217,11 +242,11 @@ function resolveStopInput(raw) {
   }
   const numMatch = cleaned.match(/^(?:stop\s*#?\s*)?(\d{1,6})$/i);
   const code = numMatch ? numMatch[1] : null;
-  const catalog = [...dynamicStops, ...SEED_STOPS];
+  const catalog = getStopPool();
   const match = catalog.find((s) =>
     code
       ? String(s.stop_code || s.stop_id) === code
-      : s.stop_name.toLowerCase() === cleaned.toLowerCase()
+      : String(s.stop_name || '').toLowerCase() === cleaned.toLowerCase()
   );
   if (match) {
     return {
@@ -249,7 +274,7 @@ function hideStopSuggestions() {
     const el = $(id);
     if (el) {
       el.hidden = true;
-      el.replaceChildren();
+      setChildren(el);
     }
   }
 }
@@ -257,7 +282,6 @@ function hideStopSuggestions() {
 async function ensureCanonicalRoutesLoaded() {
   if (canonicalRoutes.length > 0) return canonicalRoutes;
   if (routesLoadPromise) return routesLoadPromise;
-  if (!navigator.onLine) return SEED_ROUTES;
   routesLoadPromise = fetch('/api/routes', { signal: timeoutSignal(8000) })
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => {
@@ -272,6 +296,26 @@ async function ensureCanonicalRoutesLoaded() {
       routesLoadPromise = null;
     });
   return routesLoadPromise;
+}
+
+async function ensureStopCatalogueLoaded() {
+  if (catalogueStops.length > 0) return catalogueStops;
+  if (stopsLoadPromise) return stopsLoadPromise;
+  stopsLoadPromise = fetch('/api/stops/catalogue', { signal: timeoutSignal(10000) })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (Array.isArray(data?.stops) && data.stops.length > 0) {
+        catalogueStops = data.stops;
+        renderQuickStopHint($('quick-stop')?.value || '');
+        return catalogueStops;
+      }
+      return SEED_STOPS;
+    })
+    .catch(() => SEED_STOPS)
+    .finally(() => {
+      stopsLoadPromise = null;
+    });
+  return stopsLoadPromise;
 }
 
 function getRoutePool() {
@@ -331,7 +375,7 @@ function selectCanonicalRoute(routeObj, { strike = true, autoAdvance = false } =
 function renderRouteSuggestions(containerId, routes) {
   const el = $(containerId);
   if (!el) return;
-  el.replaceChildren();
+  setChildren(el);
   if (!Array.isArray(routes) || routes.length === 0) {
     el.hidden = true;
     return;
@@ -398,7 +442,7 @@ function selectCanonicalStop(stop) {
 function renderStopSuggestions(containerId, stops) {
   const el = $(containerId);
   if (!el) return;
-  el.replaceChildren();
+  setChildren(el);
   if (!Array.isArray(stops) || stops.length === 0) {
     el.hidden = true;
     return;
@@ -446,22 +490,27 @@ function activeRouteFilter() {
   return isValidRoute(norm) ? norm : '';
 }
 
-function filterLocalStops(raw, route = '') {
+function filterLocalStops(raw, route = '', limit = 12) {
   const q = String(raw || '').trim().toLowerCase();
   const seen = new Set();
-  const out = [];
+  const exact = [];
+  const matches = [];
+  const cap = Math.max(limit * 2, 24);
   const recentStops = !q && !route ? loadRecentPicks().stops.map((s) => ({ ...s, _recent: true })) : [];
-  for (const s of [...recentStops, ...dynamicStops, ...SEED_STOPS]) {
+  for (const s of [...recentStops, ...getStopPool()]) {
     const code = String(s.stop_code || s.stop_id || '');
     if (seen.has(code)) continue;
     if (route && !s._recent && (!Array.isArray(s.routes) || !s.routes.includes(route))) continue;
     const name = String(s.stop_name || '').toLowerCase();
-    if (!q || code.toLowerCase().includes(q) || name.includes(q)) {
+    const codeLower = code.toLowerCase();
+    if (!q || codeLower.includes(q) || name.includes(q)) {
       seen.add(code);
-      out.push(s);
+      if (q && codeLower === q) exact.push(s);
+      else matches.push(s);
+      if (exact.length + matches.length >= cap) break;
     }
   }
-  return out.slice(0, 12);
+  return [...exact, ...matches].slice(0, limit);
 }
 
 function scheduleStopSearch(raw, suggestionBoxId = null) {
@@ -472,8 +521,17 @@ function scheduleStopSearch(raw, suggestionBoxId = null) {
     const local = filterLocalStops(q, route);
     renderStopSuggestions(suggestionBoxId, local.length ? local : filterLocalStops(q));
   }
+  if (catalogueStops.length === 0) {
+    void ensureStopCatalogueLoaded().then(() => {
+      if (suggestionBoxId && $(suggestionBoxId) && !$(suggestionBoxId).hidden) {
+        const refreshed = filterLocalStops(q, route);
+        renderStopSuggestions(suggestionBoxId, refreshed.length ? refreshed : filterLocalStops(q));
+      }
+    });
+  }
   if (!navigator.onLine) return;
   if (!q && !route) return;
+  if (catalogueStops.length > 0) return;
   stopSearchTimer = setTimeout(async () => {
     try {
       const params = new URLSearchParams({ limit: '15' });
@@ -492,7 +550,7 @@ function scheduleStopSearch(raw, suggestionBoxId = null) {
         renderStopSuggestions(suggestionBoxId, data.stops);
       }
     } catch {
-      // Offline or transient error — keep seed stops
+      // Offline or transient error — keep cached/seed stops
     }
   }, q ? 180 : 40);
 }
@@ -500,14 +558,29 @@ function scheduleStopSearch(raw, suggestionBoxId = null) {
 async function resolveCanonicalStopClient(raw) {
   const cleaned = String(raw || '').trim();
   if (!cleaned) return { ok: true, stop: null };
-  const resolved = resolveStopInput(cleaned);
+  let resolved = resolveStopInput(cleaned);
   if (resolved?.invalid) {
     return { ok: false, error: 'Choose a valid Dublin bus stop from the stop list (for example 2825).' };
   }
   if (resolved?.matched) {
     return { ok: true, stop: resolved };
   }
+  if (catalogueStops.length === 0) {
+    await ensureStopCatalogueLoaded();
+    resolved = resolveStopInput(cleaned);
+    if (resolved?.matched) {
+      return { ok: true, stop: resolved };
+    }
+    if (catalogueStops.length > 0 && navigator.onLine) {
+      return { ok: false, error: 'Choose a valid Dublin bus stop from the canonical stop list (for example 2825).' };
+    }
+  } else if (navigator.onLine) {
+    return { ok: false, error: 'Choose a valid Dublin bus stop from the canonical stop list (for example 2825).' };
+  }
   if (!navigator.onLine) {
+    if (catalogueStops.length > 0) {
+      return { ok: false, error: 'Choose a valid Dublin bus stop from the canonical stop list (for example 2825).' };
+    }
     if (resolved?.stop_id) return { ok: true, stop: resolved };
     return { ok: false, error: 'Offline: enter a 1–6 digit Dublin stop number or pick a stop from the list.' };
   }
@@ -592,6 +665,8 @@ let syncTimer;
 let editingReport = null;
 let stopSearchTimer = null;
 let dynamicStops = [];
+let catalogueStops = [];
+let stopsLoadPromise = null;
 let canonicalRoutes = [];
 let routesLoadPromise = null;
 let routeLightningTimer = null;
@@ -735,6 +810,7 @@ function setReportMode(mode) {
     $('form-heading').textContent = 'Edit your saved report';
     $('form-subtext').textContent = 'Keep the original incident time or change the report mode or date.';
   }
+  if ($('cancel-edit-btn')) $('cancel-edit-btn').hidden = !editingReport;
   switchTab('report');
 }
 
@@ -768,7 +844,7 @@ function updateGpsUi(state, message = '') {
 function setGpsOff({ announce = false } = {}) {
   gpsEnabled = false;
   gpsRequest++;
-  for (const id of ['nearby-stops', 'quick-nearby-stops']) $(id).replaceChildren();
+  for (const id of ['nearby-stops', 'quick-nearby-stops']) setChildren($(id));
   updateGpsUi('off', '');
   if (announce) showToast('GPS turned off.');
 }
@@ -790,11 +866,13 @@ function requestLocation() {
 
   updateGpsUi('loading', 'Turning GPS on…');
   const request = ++gpsRequest;
+  const catalogueReady = ensureStopCatalogueLoaded();
   navigator.geolocation.getCurrentPosition(
-    (pos) => {
+    async (pos) => {
+      await catalogueReady;
       if (request !== gpsRequest) return;
       const { latitude, longitude } = pos.coords;
-      const stops = [...new Map([...SEED_STOPS, ...dynamicStops].map(stop => [stop.stop_code || stop.stop_id, stop])).values()]
+      const stops = [...new Map(getStopPool().map(stop => [stop.stop_code || stop.stop_id, stop])).values()]
         .filter(stop => Number.isFinite(stop.lat) && Number.isFinite(stop.lon))
         .map(stop => ({ ...stop, distance_m: haversineMeters(latitude, longitude, stop.lat, stop.lon) }))
         .filter(stop => stop.distance_m <= 1500)
@@ -825,7 +903,7 @@ function selectStop(stop) {
 }
 
 function renderNearbyStops(row, stops) {
-  row.replaceChildren();
+  setChildren(row);
   for (const stop of stops) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -867,8 +945,11 @@ function renderRouteChips() {
 function renderDirectionChips(route) {
   const row = $('direction-chips');
   row.innerHTML = '';
-  const match = SEED_ROUTES.find((r) => r.route.toUpperCase() === String(route || '').trim().toUpperCase());
-  const dirs = match ? match.directions : ['Inbound (City Centre)', 'Outbound'];
+  const key = String(route || '').trim().toUpperCase();
+  const match =
+    getRoutePool().find((r) => String(r.route || '').toUpperCase() === key && Array.isArray(r.directions) && r.directions.length) ||
+    SEED_ROUTES.find((r) => r.route.toUpperCase() === key);
+  const dirs = match?.directions?.length ? match.directions : ['Inbound (City Centre)', 'Outbound'];
   for (const d of dirs) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -969,7 +1050,7 @@ function renderHourChart(container, byHour = []) {
   });
   const maxCount = Math.max(1, ...hours.map((h) => h.count));
   const nowHour = getCurrentDublinHour();
-  $('tally-hour-values').replaceChildren(...hours.map(({ hour, count }) => {
+  setChildren($('tally-hour-values'), hours.map(({ hour, count }) => {
     const item = document.createElement('li');
     item.textContent = `${String(hour).padStart(2, '0')}:00 — ${count}`;
     return item;
@@ -1707,7 +1788,7 @@ function init() {
   function renderRoutesModalList(routes) {
     const listEl = $('routes-modal-list');
     if (!listEl) return;
-    listEl.replaceChildren();
+    setChildren(listEl);
     if (!Array.isArray(routes) || routes.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'muted';
@@ -1785,7 +1866,7 @@ function init() {
   function renderStopsModalList(stops) {
     const listEl = $('stops-modal-list');
     if (!listEl) return;
-    listEl.replaceChildren();
+    setChildren(listEl);
     if (!Array.isArray(stops) || stops.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'muted';
@@ -1834,8 +1915,18 @@ function init() {
         filterRow.hidden = true;
       }
     }
-    const local = filterLocalStops(q, stopsModalRoute);
-    renderStopsModalList(local.length ? local : filterLocalStops(q));
+    const local = filterLocalStops(q, stopsModalRoute, 60);
+    renderStopsModalList(local.length ? local : filterLocalStops(q, '', 60));
+    if (catalogueStops.length === 0) {
+      await ensureStopCatalogueLoaded();
+      if (catalogueStops.length > 0) {
+        const refreshed = filterLocalStops(q, stopsModalRoute, 60);
+        renderStopsModalList(refreshed.length ? refreshed : filterLocalStops(q, '', 60));
+        return;
+      }
+    } else {
+      return;
+    }
     if (!navigator.onLine) return;
     try {
       const params = new URLSearchParams({ limit: '50' });
@@ -2117,6 +2208,20 @@ function init() {
     }
   });
 
+  if ($('cancel-edit-btn')) {
+    $('cancel-edit-btn').onclick = () => {
+      editingReport = null;
+      $('route').value = '';
+      $('stop-name').value = '';
+      $('stop-id').value = '';
+      $('direction').value = '';
+      $('note').value = '';
+      $('occurred-at').value = '';
+      setReportMode('now');
+      showToast('Edit cancelled.');
+    };
+  }
+
   $('save-usual-btn').onclick = () =>
     saveUsualFromValues({
       route: $('route').value,
@@ -2214,12 +2319,15 @@ function init() {
     });
   }
 
-  // Pre-warm the canonical 778-route catalogue on idle for instant dropdown opens & offline cache
-  const prewarmRoutes = () => { void ensureCanonicalRoutesLoaded(); };
+  // Pre-warm the canonical route and stop catalogues on idle for instant dropdowns, GPS & offline cache
+  const prewarmCatalogues = () => {
+    void ensureCanonicalRoutesLoaded();
+    void ensureStopCatalogueLoaded();
+  };
   if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(prewarmRoutes, { timeout: 2500 });
+    window.requestIdleCallback(prewarmCatalogues, { timeout: 2500 });
   } else {
-    setTimeout(prewarmRoutes, 1200);
+    setTimeout(prewarmCatalogues, 1200);
   }
 }
 

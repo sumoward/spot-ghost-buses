@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'spot-ghost-buses-';
-const CACHE_NAME = 'spot-ghost-buses-v31';
+const CACHE_NAME = 'spot-ghost-buses-v32';
 const APP_SHELL = [
   '/',
   '/styles.css',
@@ -15,7 +15,14 @@ const CACHE_FIRST_ASSETS = new Set([
   ...APP_SHELL.filter(path => path.startsWith('/assets/')),
   '/assets/stencil-storm.webp'
 ]);
-const STALE_WHILE_REVALIDATE = new Set(['/api/routes']);
+const RUNTIME_PUBLIC_PAGES = new Set([
+  '/dashboard',
+  '/dashboard.html',
+  '/dashboard.js',
+  '/privacy',
+  '/privacy.html'
+]);
+const STALE_WHILE_REVALIDATE = new Set(['/api/routes', '/api/stops/catalogue']);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -44,7 +51,8 @@ self.addEventListener('fetch', (event) => {
   const appNavigation = request.mode === 'navigate' && ['/', '/index.html'].includes(url.pathname);
   const cacheFirst = CACHE_FIRST_ASSETS.has(url.pathname);
   const swr = !url.search && STALE_WHILE_REVALIDATE.has(url.pathname);
-  const cacheable = !url.search && (APP_SHELL.includes(url.pathname) || cacheFirst || swr);
+  const runtimePublic = !url.search && RUNTIME_PUBLIC_PAGES.has(url.pathname);
+  const cacheable = !url.search && (APP_SHELL.includes(url.pathname) || cacheFirst || swr || runtimePublic);
   if (!appNavigation && !cacheable) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);

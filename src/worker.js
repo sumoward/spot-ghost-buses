@@ -127,6 +127,30 @@ function isAgentKeyAuthorized(request, env) {
   return timingSafeEqualStr(auth.slice(prefix.length), env.AGENT_API_KEY);
 }
 
+const CATALOGUE_TTL_MS = 5 * 60 * 1000;
+const catalogueCache = new WeakMap();
+
+function getDbCache(db) {
+  if (!db || typeof db !== 'object') return null;
+  let entry = catalogueCache.get(db);
+  if (!entry) {
+    entry = { routes: null, routesAt: 0, stops: null, stopsAt: 0 };
+    catalogueCache.set(db, entry);
+  }
+  return entry;
+}
+
+function inferDirectionsFromName(longName) {
+  const parts = String(longName || '')
+    .split(/\s*(?:—|–|\s-\s)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length >= 2 && parts[0].toLowerCase() !== parts[parts.length - 1].toLowerCase()) {
+    return [`Towards ${parts[parts.length - 1]}`, `Towards ${parts[0]}`];
+  }
+  return [];
+}
+
 function mapStopRow(s) {
   return {
     ...s,
@@ -135,25 +159,88 @@ function mapStopRow(s) {
 }
 
 async function getRouteCatalogue(env) {
+  const cache = getDbCache(env?.DB);
+  if (cache?.routes && Date.now() - cache.routesAt < CATALOGUE_TTL_MS) {
+    return cache.routes;
+  }
   if (env?.DB) {
     try {
       const { results } = await env.DB.prepare(
         'SELECT route_short_name, route_long_name, feed_version FROM routes ORDER BY route_short_name'
       ).all();
       if (results.length) {
-        return {
-          feed_version: results.map(row => row.feed_version).sort().at(-1),
-          routes: results.map(row => {
-            const seed = DUBLIN_ROUTES.find(item => item.route === row.route_short_name);
-            return { route: row.route_short_name, name: row.route_long_name || seed?.name || '', directions: seed?.directions || [] };
+        const feedVersions = results.map((row) => row.feed_version).filter(Boolean).sort();
+        const payload = {
+          feed_version: feedVersions[feedVersions.length - 1] || FEED_VERSION,
+          routes: results.map((row) => {
+            const seed = DUBLIN_ROUTES.find((item) => item.route === row.route_short_name);
+            const name = row.route_long_name || seed?.name || '';
+            const directions = seed?.directions?.length ? seed.directions : inferDirectionsFromName(name);
+            return { route: row.route_short_name, name, directions };
           })
         };
+        if (cache) {
+          cache.routes = payload;
+          cache.routesAt = Date.now();
+        }
+        return payload;
       }
     } catch {
       // Fall back to the built-in catalogue until GTFS is imported.
     }
   }
   return { feed_version: FEED_VERSION, routes: DUBLIN_ROUTES };
+}
+
+async function getStopCatalogue(env) {
+  const cache = getDbCache(env?.DB);
+  if (cache?.stops && Date.now() - cache.stopsAt < CATALOGUE_TTL_MS) {
+    return cache.stops;
+  }
+  if (env?.DB) {
+    try {
+      const { results } = await env.DB.prepare(
+        `SELECT stop_id, stop_code, stop_name, lat, lon, routes_hint, feed_version
+         FROM stops
+         ORDER BY CAST(stop_code AS INTEGER) ASC, stop_name ASC`
+      ).all();
+      if (results && results.length > 0) {
+        const feedVersions = results.map((row) => row.feed_version).filter(Boolean).sort();
+        const payload = {
+          feed_version: feedVersions[feedVersions.length - 1] || FEED_VERSION,
+          stops: results.map((s) => {
+            const code = String(s.stop_code || s.stop_id || '');
+            return {
+              stop_id: code,
+              stop_code: code,
+              stop_name: s.stop_name,
+              lat: s.lat,
+              lon: s.lon,
+              routes: s.routes_hint ? s.routes_hint.split(',').filter(Boolean) : []
+            };
+          })
+        };
+        if (cache) {
+          cache.stops = payload;
+          cache.stopsAt = Date.now();
+        }
+        return payload;
+      }
+    } catch {
+      // Fall back to the built-in seed catalogue until GTFS is imported.
+    }
+  }
+  return {
+    feed_version: FEED_VERSION,
+    stops: DUBLIN_STOPS.map((s) => ({
+      stop_id: String(s.stop_code || s.stop_id),
+      stop_code: String(s.stop_code || s.stop_id),
+      stop_name: s.stop_name,
+      lat: s.lat,
+      lon: s.lon,
+      routes: Array.isArray(s.routes) ? s.routes : []
+    }))
+  };
 }
 
 async function searchStopsInDb(env, query, limit = 15, route = '') {
@@ -243,89 +330,100 @@ async function findNearbyStopsInDb(env, lat, lon, limit = 5, maxMeters = 5000) {
   return findNearbyStops(lat, lon, DUBLIN_STOPS, limit, maxMeters);
 }
 
-async function resolveCanonicalRoute(env, route) {
-  const code = String(route || '').trim().toUpperCase();
-  if (!code) return { enforced: false, route: null };
-
-  if (env?.DB) {
-    try {
-      const hasCatalog = await env.DB.prepare('SELECT 1 AS ok FROM routes LIMIT 1').first();
-      if (hasCatalog?.ok) {
-        const row = await env.DB.prepare(
-          'SELECT route_short_name FROM routes WHERE upper(route_short_name) = ? LIMIT 1'
-        )
-          .bind(code)
-          .first();
-        if (row?.route_short_name) {
-          return { enforced: true, route: String(row.route_short_name).toUpperCase() };
-        }
-        return { enforced: true, route: null };
-      }
-    } catch {
-      // Fall back to seed routes if table is unavailable
-    }
-  }
-
-  const seed = DUBLIN_ROUTES.find((r) => r.route.toUpperCase() === code);
-  return { enforced: false, route: seed ? seed.route.toUpperCase() : null };
-}
-
-async function resolveCanonicalStop(env, stopId, stopName) {
-  const code = String(stopId || '').trim();
+async function resolveCanonicalRouteAndStop(env, route, stopId, stopName) {
+  const routeCode = String(route || '').trim().toUpperCase();
+  const stopCode = String(stopId || '').trim();
   const name = String(stopName || '').trim();
-  if (!code && !name) return { enforced: false, stop: null };
 
-  if (env?.DB) {
+  if (env?.DB && (routeCode || stopCode || name)) {
     try {
-      const hasCatalog = await env.DB.prepare('SELECT 1 AS ok FROM stops LIMIT 1').first();
-      if (hasCatalog?.ok) {
-        if (code) {
-          const byCode = await env.DB.prepare(
-            'SELECT stop_id, stop_code, stop_name FROM stops WHERE stop_code = ? OR stop_id = ? LIMIT 1'
-          )
-            .bind(code, code)
-            .first();
-          if (byCode) {
-            return {
+      const row = await env.DB.prepare(
+        `SELECT
+           EXISTS(SELECT 1 FROM routes LIMIT 1) AS has_routes,
+           CASE WHEN ? != '' THEN (
+             SELECT route_short_name FROM routes
+             WHERE route_short_name = ? OR upper(route_short_name) = ?
+             LIMIT 1
+           ) END AS matched_route,
+           EXISTS(SELECT 1 FROM stops LIMIT 1) AS has_stops,
+           CASE WHEN ? != '' THEN (
+             SELECT json_object('stop_id', coalesce(nullif(stop_code, ''), stop_id), 'stop_name', stop_name)
+             FROM stops WHERE stop_code = ? OR stop_id = ? LIMIT 1
+           ) END AS stop_by_code,
+           CASE WHEN ? != '' THEN (
+             SELECT json_object('stop_id', coalesce(nullif(stop_code, ''), stop_id), 'stop_name', stop_name)
+             FROM stops WHERE lower(stop_name) = lower(?) LIMIT 1
+           ) END AS stop_by_name`
+      )
+        .bind(
+          routeCode, routeCode, routeCode,
+          stopCode, stopCode, stopCode,
+          name, name
+        )
+        .first();
+
+      if (row) {
+        let routeRes = { enforced: false, route: null };
+        if (routeCode) {
+          if (row.has_routes) {
+            routeRes = {
               enforced: true,
-              stop: {
-                stop_id: String(byCode.stop_code || byCode.stop_id),
-                stop_name: byCode.stop_name
-              }
+              route: row.matched_route ? String(row.matched_route).toUpperCase() : null
+            };
+          } else {
+            const seedRoute = DUBLIN_ROUTES.find((r) => r.route.toUpperCase() === routeCode);
+            routeRes = { enforced: false, route: seedRoute ? seedRoute.route.toUpperCase() : null };
+          }
+        }
+
+        let stopRes = { enforced: false, stop: null };
+        if (stopCode || name) {
+          if (row.has_stops) {
+            const rawStop = row.stop_by_code || row.stop_by_name;
+            const parsedStop = rawStop ? JSON.parse(rawStop) : null;
+            stopRes = {
+              enforced: true,
+              stop: parsedStop
+                ? { stop_id: String(parsedStop.stop_id), stop_name: parsedStop.stop_name }
+                : null
+            };
+          } else {
+            const seedStop = DUBLIN_STOPS.find(
+              (s) =>
+                (stopCode && (s.stop_code === stopCode || s.stop_id === stopCode)) ||
+                (name && s.stop_name.toLowerCase() === name.toLowerCase())
+            );
+            stopRes = {
+              enforced: false,
+              stop: seedStop
+                ? { stop_id: String(seedStop.stop_code || seedStop.stop_id), stop_name: seedStop.stop_name }
+                : null
             };
           }
         }
-        if (name) {
-          const byName = await env.DB.prepare(
-            'SELECT stop_id, stop_code, stop_name FROM stops WHERE lower(stop_name) = lower(?) LIMIT 1'
-          )
-            .bind(name)
-            .first();
-          if (byName) {
-            return {
-              enforced: true,
-              stop: {
-                stop_id: String(byName.stop_code || byName.stop_id),
-                stop_name: byName.stop_name
-              }
-            };
-          }
-        }
-        return { enforced: true, stop: null };
+
+        return { routeRes, stopRes };
       }
     } catch {
-      // Fall back to seed stops if table is unavailable
+      // Fall back to seed catalogues below if tables are unavailable.
     }
   }
 
-  const seed = DUBLIN_STOPS.find(
-    (s) =>
-      (code && (s.stop_code === code || s.stop_id === code)) ||
-      (name && s.stop_name.toLowerCase() === name.toLowerCase())
-  );
+  const seedRoute = routeCode ? DUBLIN_ROUTES.find((r) => r.route.toUpperCase() === routeCode) : null;
+  const seedStop = (stopCode || name)
+    ? DUBLIN_STOPS.find(
+        (s) =>
+          (stopCode && (s.stop_code === stopCode || s.stop_id === stopCode)) ||
+          (name && s.stop_name.toLowerCase() === name.toLowerCase())
+      )
+    : null;
+
   return {
-    enforced: false,
-    stop: seed ? { stop_id: String(seed.stop_code || seed.stop_id), stop_name: seed.stop_name } : null
+    routeRes: { enforced: false, route: seedRoute ? seedRoute.route.toUpperCase() : null },
+    stopRes: {
+      enforced: false,
+      stop: seedStop ? { stop_id: String(seedStop.stop_code || seedStop.stop_id), stop_name: seedStop.stop_name } : null
+    }
   };
 }
 
@@ -383,36 +481,40 @@ async function handleCreateReport(request, env, rawPayload) {
 
   const report = validation.value;
 
-  // Validate & canonicalize route against the official NTA/TFI GTFS route list when populated
-  if (report.route) {
-    const resolvedRoute = await resolveCanonicalRoute(env, report.route);
-    if (resolvedRoute.route) {
-      report.route = resolvedRoute.route;
-    } else if (resolvedRoute.enforced) {
-      return json(
-        {
-          ok: false,
-          error: 'Choose a valid Dublin bus route from the canonical route list (for example 14, 39A, C1, or S6).'
-        },
-        400
-      );
+  // Validate & canonicalize route and stop in a single D1 round-trip
+  if (report.route || report.stop_id || report.stop_name) {
+    const { routeRes, stopRes } = await resolveCanonicalRouteAndStop(
+      env,
+      report.route,
+      report.stop_id,
+      report.stop_name
+    );
+    if (report.route) {
+      if (routeRes.route) {
+        report.route = routeRes.route;
+      } else if (routeRes.enforced) {
+        return json(
+          {
+            ok: false,
+            error: 'Choose a valid Dublin bus route from the canonical route list (for example 14, 39A, C1, or S6).'
+          },
+          400
+        );
+      }
     }
-  }
-
-  // Validate & canonicalize stop against the official NTA/TFI GTFS stop list when populated
-  if (report.stop_id || report.stop_name) {
-    const resolved = await resolveCanonicalStop(env, report.stop_id, report.stop_name);
-    if (resolved.stop) {
-      report.stop_id = resolved.stop.stop_id;
-      report.stop_name = resolved.stop.stop_name;
-    } else if (resolved.enforced) {
-      return json(
-        {
-          ok: false,
-          error: 'Choose a valid Dublin bus stop from the canonical stop list (for example 2825).'
-        },
-        400
-      );
+    if (report.stop_id || report.stop_name) {
+      if (stopRes.stop) {
+        report.stop_id = stopRes.stop.stop_id;
+        report.stop_name = stopRes.stop.stop_name;
+      } else if (stopRes.enforced) {
+        return json(
+          {
+            ok: false,
+            error: 'Choose a valid Dublin bus stop from the canonical stop list (for example 2825).'
+          },
+          400
+        );
+      }
     }
   }
 
@@ -430,43 +532,16 @@ async function handleCreateReport(request, env, rawPayload) {
     }
   }
 
-  // Rate limiting per IP hash per rolling hour (stricter for unverified agent posts)
+  // Rate limiting, per-device burst cap, and rolling dedupe window in a single D1 round-trip
   const baseMaxPerHour = reportRateLimit(env);
   const agentMaxPerHour = Math.max(1, Number(env?.AGENT_RATE_LIMIT_PER_HOUR || 5));
   const maxPerHour = forceAgentPending ? Math.min(baseMaxPerHour, agentMaxPerHour) : baseMaxPerHour;
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
-  const rateRow = await env.DB.prepare(
-    'SELECT COUNT(*) AS cnt FROM reports WHERE ip_hash = ? AND created_at >= ?'
-  )
-    .bind(ip_hash, oneHourAgo)
-    .first();
 
-  if (Number(rateRow?.cnt || 0) >= maxPerHour) {
-    return json(
-      { ok: false, error: 'Too many reports from this connection recently. Please wait a bit before submitting again.' },
-      429,
-      { 'Retry-After': '3600' }
-    );
-  }
-
-  // Per-device short burst protection (prevents IP-rotating spam from one device token)
   const burstLimit = Math.max(1, Number(env?.DEVICE_BURST_LIMIT || 8));
   const burstWindowMins = Math.max(1, Number(env?.DEVICE_BURST_WINDOW_MINUTES || 10));
-  if (deviceToken && burstLimit < maxPerHour) {
-    const burstSince = new Date(now.getTime() - burstWindowMins * 60 * 1000).toISOString();
-    const burstRow = await env.DB.prepare(
-      'SELECT COUNT(*) AS cnt FROM reports WHERE device_token_hash = ? AND created_at >= ?'
-    )
-      .bind(device_token_hash, burstSince)
-      .first();
-    if (Number(burstRow?.cnt || 0) >= burstLimit) {
-      return json(
-        { ok: false, error: 'Too many reports from this device in a short time. Please wait a few minutes.' },
-        429,
-        { 'Retry-After': String(burstWindowMins * 60) }
-      );
-    }
-  }
+  const checkBurst = Boolean(deviceToken && burstLimit < maxPerHour);
+  const burstSince = new Date(now.getTime() - burstWindowMins * 60 * 1000).toISOString();
 
   const dedupe_key = buildDedupeKey({
     route: report.route,
@@ -476,17 +551,46 @@ async function handleCreateReport(request, env, rawPayload) {
     device_token_hash,
     ip_hash
   });
-
-  // Rolling dedupe window on occurred_at (catches boundary-straddling live duplicates while allowing distinct earlier incidents)
   const dedupeMins = Math.max(1, Number(env?.DEDUPE_WINDOW_MINUTES || 15));
   const occurredMs = new Date(report.occurred_at).getTime();
   const dedupeFrom = new Date(occurredMs - dedupeMins * 60 * 1000).toISOString();
   const dedupeTo = new Date(occurredMs + dedupeMins * 60 * 1000).toISOString();
-  const existingDup = await env.DB.prepare(
-    "SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status IN ('approved', 'pending') LIMIT 1"
+
+  const guardsRow = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM reports WHERE ip_hash = ? AND created_at >= ?) AS ip_cnt,
+       CASE WHEN ? THEN (SELECT COUNT(*) FROM reports WHERE device_token_hash = ? AND created_at >= ?) ELSE 0 END AS burst_cnt,
+       (SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status IN ('approved', 'pending') LIMIT 1) AS dup_id`
   )
-    .bind(dedupe_key, dedupeFrom, dedupeTo)
+    .bind(
+      ip_hash,
+      oneHourAgo,
+      checkBurst ? 1 : 0,
+      device_token_hash,
+      burstSince,
+      dedupe_key,
+      dedupeFrom,
+      dedupeTo
+    )
     .first();
+
+  if (Number(guardsRow?.ip_cnt || 0) >= maxPerHour) {
+    return json(
+      { ok: false, error: 'Too many reports from this connection recently. Please wait a bit before submitting again.' },
+      429,
+      { 'Retry-After': '3600' }
+    );
+  }
+
+  if (checkBurst && Number(guardsRow?.burst_cnt || 0) >= burstLimit) {
+    return json(
+      { ok: false, error: 'Too many reports from this device in a short time. Please wait a few minutes.' },
+      429,
+      { 'Retry-After': String(burstWindowMins * 60) }
+    );
+  }
+
+  const existingDupId = guardsRow?.dup_id || null;
 
   const modCheck = needsManualModeration(report);
   const autoApprove = String(env?.AUTO_APPROVE ?? 'true').toLowerCase() === 'true';
@@ -495,10 +599,10 @@ async function handleCreateReport(request, env, rawPayload) {
   let modAction = 'auto_flag';
   let modReason = '';
 
-  if (existingDup) {
+  if (existingDupId) {
     status = 'duplicate';
     modAction = 'duplicate';
-    modReason = `duplicate_of:${existingDup.id}`;
+    modReason = `duplicate_of:${existingDupId}`;
   } else if (forceAgentPending) {
     status = 'pending';
     modAction = 'auto_flag';
@@ -697,13 +801,19 @@ async function queryApprovedReports(env, { route, behaviour, from, to, limit, of
   ORDER BY occurred_at DESC, id DESC
     LIMIT ? OFFSET ?`;
 
-  const { results } = await env.DB.prepare(sql)
-    .bind(...binds, limit, offset)
-    .all();
+  const listStmt = env.DB.prepare(sql).bind(...binds, limit, offset);
+  const countStmt = env.DB.prepare(`SELECT COUNT(*) AS total FROM reports WHERE ${where}`).bind(...binds);
 
-  const countRow = await env.DB.prepare(`SELECT COUNT(*) AS total FROM reports WHERE ${where}`)
-    .bind(...binds)
-    .first();
+  let results;
+  let countRow;
+  if (typeof env.DB.batch === 'function') {
+    const [listRes, countRes] = await env.DB.batch([listStmt, countStmt]);
+    results = listRes?.results || [];
+    countRow = countRes?.results?.[0] || null;
+  } else {
+    results = (await listStmt.all())?.results || [];
+    countRow = await countStmt.first();
+  }
 
   return {
     reports: (results || []).map(payloadForResponse),
@@ -713,23 +823,41 @@ async function queryApprovedReports(env, { route, behaviour, from, to, limit, of
   };
 }
 
-async function handleStats(env) {
+async function handleStats(env, url) {
   if (!env?.DB) {
     return json({ ok: false, error: 'Database binding DB is not configured.' }, 500, PUBLIC_CORS_HEADERS);
   }
 
+  const routeFilter = url?.searchParams?.get('route')?.trim().toUpperCase() || '';
+  if (routeFilter && !/^[A-Z0-9]{1,8}$/.test(routeFilter)) {
+    return json({ ok: false, error: 'Invalid route filter.' }, 400, PUBLIC_CORS_HEADERS);
+  }
+
   const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
+  const routeClause = routeFilter ? ' AND route = ?' : '';
+  const bindRoute = (stmt, ...extra) =>
+    routeFilter ? stmt.bind(routeFilter, ...extra) : extra.length ? stmt.bind(...extra) : stmt;
+
   const [modes, routes, stops, behaviours, hours] = await env.DB.batch([
-    env.DB.prepare("SELECT report_mode, COUNT(*) AS count FROM reports WHERE status = 'approved' GROUP BY report_mode"),
+    bindRoute(
+      env.DB.prepare(`SELECT report_mode, COUNT(*) AS count FROM reports WHERE status = 'approved'${routeClause} GROUP BY report_mode`)
+    ),
     env.DB.prepare("SELECT route, COUNT(*) AS count FROM reports WHERE status = 'approved' AND route != '' GROUP BY route ORDER BY count DESC, route LIMIT 20"),
-    env.DB.prepare(`SELECT CASE WHEN stop_id IS NOT NULL THEN
-        'Stop ' || stop_id || COALESCE(' · ' || MAX(CASE WHEN stop_name NOT LIKE 'Stop %' THEN stop_name END), '')
-        ELSE MIN(stop_name) END AS stop, COUNT(*) AS count
-      FROM reports WHERE status = 'approved' AND (stop_id IS NOT NULL OR stop_name != '')
-      GROUP BY stop_id, CASE WHEN stop_id IS NULL THEN lower(stop_name) END ORDER BY count DESC, stop LIMIT 20`),
-    env.DB.prepare("SELECT behaviour, COUNT(*) AS count FROM reports WHERE status = 'approved' GROUP BY behaviour"),
-    env.DB.prepare(`SELECT substr(occurred_at, 1, 13) || ':00:00.000Z' AS utc_hour, COUNT(*) AS count
-      FROM reports WHERE status = 'approved' AND occurred_at >= ? GROUP BY utc_hour`).bind(cutoff)
+    bindRoute(
+      env.DB.prepare(`SELECT CASE WHEN stop_id IS NOT NULL THEN
+          'Stop ' || stop_id || COALESCE(' · ' || MAX(CASE WHEN stop_name NOT LIKE 'Stop %' THEN stop_name END), '')
+          ELSE MIN(stop_name) END AS stop, COUNT(*) AS count
+        FROM reports WHERE status = 'approved'${routeClause} AND (stop_id IS NOT NULL OR stop_name != '')
+        GROUP BY stop_id, CASE WHEN stop_id IS NULL THEN lower(stop_name) END ORDER BY count DESC, stop LIMIT 20`)
+    ),
+    bindRoute(
+      env.DB.prepare(`SELECT behaviour, COUNT(*) AS count FROM reports WHERE status = 'approved'${routeClause} GROUP BY behaviour`)
+    ),
+    routeFilter
+      ? env.DB.prepare(`SELECT substr(occurred_at, 1, 13) || ':00:00.000Z' AS utc_hour, COUNT(*) AS count
+          FROM reports WHERE status = 'approved' AND route = ? AND occurred_at >= ? GROUP BY utc_hour`).bind(routeFilter, cutoff)
+      : env.DB.prepare(`SELECT substr(occurred_at, 1, 13) || ':00:00.000Z' AS utc_hour, COUNT(*) AS count
+          FROM reports WHERE status = 'approved' AND occurred_at >= ? GROUP BY utc_hour`).bind(cutoff)
   ]);
   const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 }));
   const byDay = {};
@@ -746,6 +874,7 @@ async function handleStats(env) {
     {
       ok: true,
       label: 'Community ghost-bus reports (not official NTA cancellation figures)',
+      ...(routeFilter ? { route_filter: routeFilter } : {}),
       total_approved_reports: byMode.now + byMode.later,
       by_mode: byMode,
       by_route: routes.results,
@@ -834,9 +963,19 @@ async function handleAdminDelete(request, env, id) {
   if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
   if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
 
-  await env.DB.prepare('DELETE FROM moderation_log WHERE report_id = ?').bind(id).run();
-  const res = await env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(id).run();
-  if (!res?.meta?.changes) {
+  let changes = 0;
+  if (typeof env.DB.batch === 'function') {
+    const [, res] = await env.DB.batch([
+      env.DB.prepare('DELETE FROM moderation_log WHERE report_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(id)
+    ]);
+    changes = Number(res?.meta?.changes || 0);
+  } else {
+    await env.DB.prepare('DELETE FROM moderation_log WHERE report_id = ?').bind(id).run();
+    const res = await env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(id).run();
+    changes = Number(res?.meta?.changes || 0);
+  }
+  if (!changes) {
     return json({ ok: false, error: 'Report not found.' }, 404);
   }
   return json({ ok: true, id, deleted: true });
@@ -896,19 +1035,29 @@ async function handleAdminModerate(request, env, id) {
   const reason = String(body?.reason || '').slice(0, 200);
   const nowIso = new Date().toISOString();
 
-  const updated = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?')
-    .bind(nextStatus, id)
-    .run();
-
-  if (!updated?.meta?.changes) {
-    return json({ ok: false, error: 'Report not found.' }, 404);
+  if (typeof env.DB.batch === 'function') {
+    const [updated] = await env.DB.batch([
+      env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?').bind(nextStatus, id),
+      env.DB.prepare(
+        'INSERT INTO moderation_log (report_id, action, actor, reason, created_at) SELECT ?, ?, ?, ?, ? WHERE changes() = 1'
+      ).bind(id, body.action, auth.actor, reason, nowIso)
+    ]);
+    if (!updated?.meta?.changes) {
+      return json({ ok: false, error: 'Report not found.' }, 404);
+    }
+  } else {
+    const updated = await env.DB.prepare('UPDATE reports SET status = ? WHERE id = ?')
+      .bind(nextStatus, id)
+      .run();
+    if (!updated?.meta?.changes) {
+      return json({ ok: false, error: 'Report not found.' }, 404);
+    }
+    await env.DB.prepare(
+      'INSERT INTO moderation_log (report_id, action, actor, reason, created_at) VALUES (?, ?, ?, ?, ?)'
+    )
+      .bind(id, body.action, auth.actor, reason, nowIso)
+      .run();
   }
-
-  await env.DB.prepare(
-    'INSERT INTO moderation_log (report_id, action, actor, reason, created_at) VALUES (?, ?, ?, ?, ?)'
-  )
-    .bind(id, body.action, auth.actor, reason, nowIso)
-    .run();
 
   return json({ ok: true, id, status: nextStatus });
 }
@@ -932,9 +1081,11 @@ function buildLlmsTxt(origin) {
     '',
     '## Query public open data',
     `- GET ${origin}/api/stats`,
+    `- GET ${origin}/api/stats?route=14`,
     `- GET ${origin}/api/reports?route=14&limit=50`,
     `- GET ${origin}/api/export.csv`,
     `- GET ${origin}/api/export.json`,
+    `- GET ${origin}/api/stops/catalogue`,
     `- GET ${origin}/api/stops/nearby?lat=53.2782&lon=-6.2564`,
     '',
     '## Evidence archive',
@@ -948,8 +1099,25 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
-    if (request.method === 'OPTIONS' && (pathname === '/api/stats' || pathname === '/api/reports')) {
+    if (
+      request.method === 'OPTIONS' &&
+      ['/api/stats', '/api/reports', '/api/routes', '/api/stops/catalogue'].includes(pathname)
+    ) {
       return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...PUBLIC_CORS_HEADERS } });
+    }
+
+    if (pathname === '/privacy' && request.method === 'GET' && env?.ASSETS) {
+      const assetUrl = new URL(request.url);
+      assetUrl.pathname = '/privacy.html';
+      const assetRes = await env.ASSETS.fetch(new Request(assetUrl, request));
+      const headers = new Headers(assetRes.headers);
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+        if (!headers.has(k)) headers.set(k, v);
+      }
+      if (!headers.has('Content-Security-Policy')) {
+        headers.set('Content-Security-Policy', HTML_CSP);
+      }
+      return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
     }
 
     if (pathname === '/dashboard' && request.method === 'GET' && env?.ASSETS) {
@@ -984,12 +1152,25 @@ export default {
 
     if (pathname === '/api/health' && request.method === 'GET') {
       let dbOk = false;
+      let activeFeedVersion = FEED_VERSION;
       if (env?.DB) {
         try {
-          await env.DB.prepare('SELECT 1 AS ok').first();
-          dbOk = true;
+          const row = await env.DB.prepare(
+            `SELECT 1 AS ok,
+                    COALESCE(
+                      (SELECT MAX(feed_version) FROM routes),
+                      (SELECT MAX(feed_version) FROM stops)
+                    ) AS feed_version`
+          ).first();
+          dbOk = Boolean(row?.ok);
+          if (row?.feed_version) activeFeedVersion = row.feed_version;
         } catch {
-          dbOk = false;
+          try {
+            await env.DB.prepare('SELECT 1 AS ok').first();
+            dbOk = true;
+          } catch {
+            dbOk = false;
+          }
         }
       }
       return json({
@@ -1001,7 +1182,7 @@ export default {
         turnstile_site_key: env?.TURNSTILE_SITE_KEY || '',
         turnstile_action: env?.TURNSTILE_ACTION || 'report',
         using_default_salt: !env?.IP_HASH_SALT,
-        feed_version: FEED_VERSION
+        feed_version: activeFeedVersion
       });
     }
 
@@ -1009,7 +1190,15 @@ export default {
       return json(
         { ok: true, ...await getRouteCatalogue(env) },
         200,
-        { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400' }
+        { 'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400', ...PUBLIC_CORS_HEADERS }
+      );
+    }
+
+    if (pathname === '/api/stops/catalogue' && request.method === 'GET') {
+      return json(
+        { ok: true, ...await getStopCatalogue(env) },
+        200,
+        { 'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800', ...PUBLIC_CORS_HEADERS }
       );
     }
 
@@ -1100,7 +1289,7 @@ export default {
     }
 
     if (pathname === '/api/stats' && request.method === 'GET') {
-      return handleStats(env);
+      return handleStats(env, url);
     }
 
     if (pathname === '/api/export.json' && request.method === 'GET') {
