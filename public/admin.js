@@ -36,9 +36,10 @@ async function loadAll() {
     const params = new URLSearchParams({ status });
     if (route) params.set('route', route);
 
-    const [sumRes, listRes] = await Promise.all([
+    const [sumRes, listRes, bugRes] = await Promise.all([
       authedFetch('/api/admin/summary'),
-      authedFetch(`/api/admin/reports?${params.toString()}`)
+      authedFetch(`/api/admin/reports?${params.toString()}`),
+      authedFetch('/api/admin/bug-reports?status=all')
     ]);
     const sumData = await sumRes.json();
     const listData = await listRes.json();
@@ -56,6 +57,7 @@ async function loadAll() {
     $('sum-meta').textContent =
       `Duplicates: ${sumData.by_status?.duplicate ?? 0} · Rejected: ${sumData.by_status?.rejected ?? 0} · Withdrawn: ${sumData.by_status?.withdrawn ?? 0} · GTFS stops in DB: ${sumData.stops_in_db ?? 0}`;
 
+    renderBugReports(bugRes.ok ? await bugRes.json() : null);
     const reports = listData.reports || [];
     $('queue-heading').textContent = `Reports (${reports.length})`;
     $('admin-status').textContent = 'Unlocked.';
@@ -95,6 +97,45 @@ async function loadAll() {
   } catch {
     $('admin-status').textContent = 'Network error loading admin data.';
   }
+}
+
+
+function renderBugReports(data) {
+  const list = $('bug-list');
+  if (!data?.ok) {
+    list.innerHTML = '<li class="muted">Bug reports unavailable (migration 0008 applied?).</li>';
+    return;
+  }
+  const bugs = data.bug_reports || [];
+  $('bug-heading').textContent = `Bug reports (${data.by_status?.new ?? 0} new, ${bugs.length} shown)`;
+  if (!bugs.length) {
+    list.innerHTML = '<li class="muted">No bug reports yet.</li>';
+    return;
+  }
+  list.innerHTML = bugs.map((b) => `<li class="report-item" style="flex-direction:column;">
+      <div>
+        <span class="badge">${esc(b.status)}</span>
+        <span class="muted">${esc(b.created_at)}</span>
+        <div style="margin-top:6px; white-space:pre-wrap;">${esc(b.message)}</div>
+        ${b.contact ? `<div class="muted">Contact: ${esc(b.contact)}</div>` : ''}
+        <div class="muted">${esc(b.page || '')} ${esc(b.user_agent || '')}</div>
+      </div>
+      <div class="row-actions" style="margin-top:6px;">
+        <button type="button" class="btn btn-secondary btn-small" data-bug-status="read" data-id="${esc(b.id)}">Mark read</button>
+        <button type="button" class="btn btn-primary btn-small" data-bug-status="done" data-id="${esc(b.id)}">Mark done</button>
+        <button type="button" class="btn btn-secondary btn-small" data-bug-status="new" data-id="${esc(b.id)}">Reopen</button>
+      </div>
+    </li>`).join('');
+  list.querySelectorAll('button[data-bug-status]').forEach((btn) => {
+    btn.onclick = async () => {
+      const res = await authedFetch(`/api/admin/bug-reports/${encodeURIComponent(btn.dataset.id)}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: btn.dataset.bugStatus })
+      });
+      if (res.ok) loadAll();
+    };
+  });
 }
 
 async function moderate(id, action) {

@@ -33,6 +33,12 @@ TURNSTILE_ACTION = "report"
 REQUIRE_IP_HASH_SALT = "false"
 REQUIRE_TURNSTILE_CONFIG = "false"
 REQUIRE_ACCESS_IDENTITY = "false"
+# Max bug reports per IP hash per rolling hour
+BUG_RATE_LIMIT_PER_HOUR = "5"
+# Optional bug-report email notification (needs Cloudflare Email Service:
+# verified sending domain + verified destination, then uncomment binding)
+# BUG_NOTIFY_TO = "brian.g.ward@gmail.com"
+# BUG_NOTIFY_FROM = "bugs@spotghostbuses.com"
 # Retention days for pending/rejected rows (used by scheduled purge)
 PENDING_RETENTION_DAYS = "90"
 
@@ -45,3 +51,6 @@ PENDING_RETENTION_DAYS = "90"
 
 [triggers]
 crons = ["0 3 * * *"]
+
+# [[send_email]]
+# name = "EMAIL"

@@ -391,3 +391,14 @@ Validation error messages (400, `errors[]`): route format, stop required, behavi
 - The Undo toast lasts 10 seconds; the API withdrawal window is five minutes from server creation.
 - Reports submitted without a device token do not support same-device replay or withdrawal.
 - Check the import version with `/api/routes`; health reports the bundled seed version.
+
+## Bug reports
+
+`POST /api/bug-report` `{message (3-2000 chars), contact? (<=200), page?, website (honeypot), turnstile_token?}`
+stores a private bug report (menu "Report a bug" tab). Rate limited per salted
+IP hash (`BUG_RATE_LIMIT_PER_HOUR`, default 5). Never published or exported.
+
+Admin (Bearer `ADMIN_TOKEN`): `GET /api/admin/bug-reports?status=all|new|read|done`,
+`POST /api/admin/bug-reports/:id/status` `{status}`. Admin summary includes
+`new_bug_reports`. Optional email notification when an `EMAIL` send binding and
+`BUG_NOTIFY_TO` are configured; otherwise reports wait in `/admin`.

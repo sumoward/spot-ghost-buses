@@ -204,6 +204,7 @@
         <button type="button" class="tab-btn" role="tab" id="tab-tally" aria-controls="panel-tally" aria-selected="false" tabindex="-1">Public Tally</button>
         <button type="button" class="tab-btn" role="tab" id="tab-mine" aria-controls="panel-mine" aria-selected="false" tabindex="-1">My Reports</button>
         <button type="button" class="tab-btn" role="tab" id="tab-evidence" aria-controls="panel-evidence" aria-selected="false" tabindex="-1">Evidence &amp; Privacy</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-bug" aria-controls="panel-bug" aria-selected="false" tabindex="-1">Report a bug</button>
       </nav>
 
       <!-- TAB 1: REPORT -->
@@ -435,6 +436,30 @@
         <p class="muted" style="text-align:center; font-size:0.78rem; margin-top:14px; opacity:0.65;">
           <a href="/admin" style="color:var(--muted); font-weight:600; text-decoration:none;">Admin</a>
         </p>
+      </section>
+
+      <!-- TAB 5: REPORT A BUG -->
+      <section class="tab-panel" id="panel-bug" role="tabpanel" aria-labelledby="tab-bug" hidden>
+        <div class="card">
+          <h2>Something wrong with the app? Tell me</h2>
+          <p class="muted">Found a bug, a broken button, wrong stop data — tell me here and I'll action it. Reports are private, never published.</p>
+          <form id="bug-form" novalidate>
+            <div class="field">
+              <label for="bug-message">What went wrong?</label>
+              <textarea id="bug-message" name="message" maxlength="2000" rows="5" required placeholder="e.g. The route list won't open on my phone, or stop 2825 shows the wrong name."></textarea>
+            </div>
+            <div class="field">
+              <label for="bug-contact">Contact (optional — only if you'd like a reply)</label>
+              <input id="bug-contact" name="contact" maxlength="200" autocomplete="email" placeholder="Email or phone (optional)">
+            </div>
+            <div class="field" aria-hidden="true" style="position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden;">
+              <label for="bug-website">Website</label>
+              <input id="bug-website" name="website" tabindex="-1" autocomplete="off">
+            </div>
+            <button type="submit" class="btn btn-primary" id="bug-submit-btn" style="width:100%; min-height:52px;">Send bug report</button>
+            <p class="muted" id="bug-status" aria-live="polite" style="margin-top:10px;"></p>
+          </form>
+        </div>
       </section>
     </div>
   </main>

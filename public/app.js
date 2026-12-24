@@ -766,7 +766,7 @@ async function handleUndo() {
 
 // --- Tabs ---
 function switchTab(tabName) {
-  const tabs = ['report', 'tally', 'mine', 'evidence'];
+  const tabs = ['report', 'tally', 'mine', 'evidence', 'bug'];
   for (const name of tabs) {
     const btn = $(`tab-${name}`);
     const panel = $(`panel-${name}`);
@@ -2241,6 +2241,7 @@ function init() {
   $('tab-tally').onclick = () => switchTab('tally');
   $('tab-mine').onclick = () => switchTab('mine');
   $('tab-evidence').onclick = () => switchTab('evidence');
+  $('tab-bug').onclick = () => switchTab('bug');
   $('tab-report').parentElement.addEventListener('keydown', event => {
     const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
     const current = tabs.indexOf(event.target);
@@ -2300,12 +2301,65 @@ function init() {
     }
   };
 
+
+  $('bug-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const message = $('bug-message').value.trim();
+    const statusEl = $('bug-status');
+    if (message.length < 3) {
+      statusEl.textContent = 'Tell us what went wrong first (a few words at least).';
+      $('bug-message').focus();
+      return;
+    }
+    const btn = $('bug-submit-btn');
+    btn.disabled = true;
+    statusEl.textContent = 'Sending…';
+    try {
+      if (!await initTurnstile()) {
+        statusEl.textContent = 'Could not check the connection. Your text is still here — try again.';
+        return;
+      }
+      if (turnstileSiteKey && !turnstileToken) {
+        executeTurnstile();
+        statusEl.textContent = 'Complete the bot check, then tap Send again.';
+        return;
+      }
+      const res = await fetch('/api/bug-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message,
+          contact: $('bug-contact').value.trim(),
+          website: $('bug-website').value,
+          page: window.location.pathname + window.location.search,
+          turnstile_token: turnstileToken
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      resetTurnstile();
+      if (!res.ok) {
+        statusEl.textContent = data.error || 'Could not send. Please try again.';
+        return;
+      }
+      $('bug-message').value = '';
+      $('bug-contact').value = '';
+      statusEl.textContent = 'Thanks — bug report sent. I\'ll take a look.';
+      showToast('Bug report sent. Thanks!');
+    } catch {
+      statusEl.textContent = 'You appear to be offline. Your text is still here — send when you reconnect.';
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   window.addEventListener('online', updateNetStatus);
   window.addEventListener('offline', updateNetStatus);
 
   // Deep-link shortcut support (?mode=now or ?mode=later)
   const params = new URLSearchParams(window.location.search);
-  if (params.get('mode') === 'later') {
+  if (params.get('tab') === 'bug') {
+    openMenu('bug');
+  } else if (params.get('mode') === 'later') {
     openMenu('report');
     setReportMode('later');
   }

@@ -889,6 +889,93 @@ async function handleStats(env, url) {
   );
 }
 
+
+// --- Bug reports (menu "Report a bug" tab; private, admin-only) ---
+async function notifyBugReport(env, bug) {
+  // Optional email notification: active only when an EMAIL send binding and
+  // BUG_NOTIFY_TO are configured (Cloudflare Email Service, verified domain
+  // + destination). Without them the report is still stored for /admin.
+  if (!env?.EMAIL || !env?.BUG_NOTIFY_TO) return;
+  try {
+    await env.EMAIL.send({
+      to: env.BUG_NOTIFY_TO,
+      from: env.BUG_NOTIFY_FROM || 'bugs@spotghostbuses.com',
+      subject: 'Spot Ghost Buses bug report',
+      text: `New bug report ${bug.id} at ${bug.created_at}\n\n${bug.message}\n\nContact: ${bug.contact || '(none given)'}\nPage: ${bug.page || ''}\nDevice: ${bug.user_agent || ''}\n\nManage: https://spotghostbuses.com/admin`
+    });
+  } catch { /* stored copy remains the source of truth */ }
+}
+
+async function handleCreateBugReport(request, env, body, ctx) {
+  if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+  // Honeypot: real users never fill the hidden "website" field.
+  if (String(body?.website || '').trim()) return json({ ok: true, id: 'received' }, 201);
+  const message = String(body?.message || '').trim();
+  const contact = String(body?.contact || '').trim().slice(0, 200);
+  if (message.length < 3) return json({ ok: false, error: 'Tell us what went wrong (a few words at least).' }, 400);
+  if (message.length > 2000) return json({ ok: false, error: 'Bug report must be 2000 characters or fewer.' }, 400);
+  const ip = getClientIp(request);
+  const turnstile = await verifyTurnstile(body?.turnstile_token, ip, env);
+  if (!turnstile.ok) return json({ ok: false, code: 'turnstile', error: turnstile.error }, turnstile.status || 403);
+  const salt = env.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
+  const ip_hash = await sha256Hex(`${salt}:${ip}`);
+  const maxPerHour = Math.max(1, Number(env?.BUG_RATE_LIMIT_PER_HOUR || 5));
+  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const row = await env.DB.prepare(
+    'SELECT COUNT(*) AS cnt FROM bug_reports WHERE ip_hash = ? AND created_at >= ?'
+  ).bind(ip_hash, oneHourAgo).first();
+  if (Number(row?.cnt || 0) >= maxPerHour) {
+    return json({ ok: false, error: 'Too many bug reports from this connection recently. Please wait a bit.' }, 429, { 'Retry-After': '3600' });
+  }
+  const bug = {
+    id: crypto.randomUUID(),
+    created_at: new Date().toISOString(),
+    message,
+    contact,
+    page: String(body?.page || '').trim().slice(0, 200),
+    user_agent: String(request.headers.get('User-Agent') || '').slice(0, 300)
+  };
+  await env.DB.prepare(
+    'INSERT INTO bug_reports (id, created_at, message, contact, page, user_agent, ip_hash, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(bug.id, bug.created_at, bug.message, bug.contact, bug.page, bug.user_agent, ip_hash, 'new').run();
+  const notify = notifyBugReport(env, bug);
+  if (ctx?.waitUntil) ctx.waitUntil(notify); else await notify;
+  return json({ ok: true, id: bug.id, created_at: bug.created_at }, 201);
+}
+
+async function handleAdminBugList(request, env, url) {
+  const auth = isAdminAuthorized(request, env);
+  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+  const status = url.searchParams.get('status') || 'all';
+  if (!['all', 'new', 'read', 'done'].includes(status)) {
+    return json({ ok: false, error: 'Invalid status filter.' }, 400);
+  }
+  const where = status === 'all' ? '' : 'WHERE status = ?';
+  const stmt = env.DB.prepare(
+    `SELECT id, created_at, message, contact, page, user_agent, status FROM bug_reports ${where} ORDER BY created_at DESC LIMIT 200`
+  );
+  const { results } = await (status === 'all' ? stmt : stmt.bind(status)).all();
+  const counts = await env.DB.prepare('SELECT status, COUNT(*) AS cnt FROM bug_reports GROUP BY status').all();
+  const by_status = { new: 0, read: 0, done: 0 };
+  for (const r of counts.results || []) if (r.status in by_status) by_status[r.status] = Number(r.cnt || 0);
+  return json({ ok: true, status, by_status, bug_reports: results || [] });
+}
+
+async function handleAdminBugStatus(request, env, id) {
+  const auth = isAdminAuthorized(request, env);
+  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
+  const body = await request.json().catch(() => null);
+  const status = String(body?.status || '');
+  if (!['new', 'read', 'done'].includes(status)) {
+    return json({ ok: false, error: 'Status must be new, read or done.' }, 400);
+  }
+  const res = await env.DB.prepare('UPDATE bug_reports SET status = ? WHERE id = ?').bind(status, id).run();
+  if (!Number(res?.meta?.changes || 0)) return json({ ok: false, error: 'Bug report not found.' }, 404);
+  return json({ ok: true, id, status });
+}
+
 async function handleAdminSummary(request, env) {
   const auth = isAdminAuthorized(request, env);
   if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
@@ -914,8 +1001,15 @@ async function handleAdminSummary(request, env) {
     stopsCount = 0;
   }
 
+  let newBugReports = 0;
+  try {
+    const bRow = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM bug_reports WHERE status = 'new'").first();
+    newBugReports = Number(bRow?.cnt || 0);
+  } catch { newBugReports = 0; }
+
   return json({
     ok: true,
+    new_bug_reports: newBugReports,
     total_reports: total,
     by_status: counts,
     stops_in_db: stopsCount,
@@ -1095,7 +1189,7 @@ function buildLlmsTxt(origin) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
 
@@ -1354,6 +1448,23 @@ export default {
     const adminModerateMatch = pathname.match(/^\/api\/admin\/reports\/([a-f0-9-]{8,64})\/moderate$/i);
     if (adminModerateMatch && request.method === 'POST') {
       return handleAdminModerate(request, env, adminModerateMatch[1]);
+    }
+
+    if (pathname === '/api/bug-report' && request.method === 'POST') {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return json({ ok: false, error: 'Invalid JSON body.' }, 400);
+      }
+      return handleCreateBugReport(request, env, body, ctx);
+    }
+
+    if (pathname === '/api/admin/bug-reports' && request.method === 'GET') {
+      return handleAdminBugList(request, env, url);
+    }
+
+    const adminBugMatch = pathname.match(/^\/api\/admin\/bug-reports\/([a-f0-9-]{8,64})\/status$/i);
+    if (adminBugMatch && request.method === 'POST') {
+      return handleAdminBugStatus(request, env, adminBugMatch[1]);
     }
 
     if (pathname.startsWith('/api/')) {
