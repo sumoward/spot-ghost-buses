@@ -96,3 +96,4 @@ See [docs/GTFS-IMPORT.md](docs/GTFS-IMPORT.md) and [docs/API-CONTRACT.md](docs/A
 ## Licence
 
 MIT. See [LICENSE](LICENSE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
+Production deploys via Cloudflare Workers Builds on push to `main`.
