@@ -1,6 +1,6 @@
 # Spot Ghost Buses
 
-**Live App:** [spotghostbuses.com](https://spotghostbuses.com) · **Read the story:** [Why I Built Spot Ghost Buses](docs/building-spot-ghost-buses.md) · **FOI Evidence Archive:** [sumoward/dublin-ghost-buses](https://github.com/sumoward/dublin-ghost-buses) · **Wiki:** [Project Wiki & AI Lessons](https://github.com/sumoward/spot-ghost-buses/wiki)
+**Live App:** [spotghostbuses.com](https://spotghostbuses.com) · **Read the story:** [Why I Built Spot Ghost Buses](docs/building-spot-ghost-buses.md) · **FOI Evidence Archive:** [sumoward/dublin-ghost-buses](https://github.com/sumoward/dublin-ghost-buses) · **Wiki:** [Project Wiki & AI Lessons](https://github.com/sumoward/spot-ghost-buses/wiki) · **Follow on X:** [@SpotGhostBuses](https://x.com/SpotGhostBuses)
 
 ![Spot Ghost Buses mobile home screen — Dublin RTPI amber theme over stormy grey-blue family artwork](docs/images/mobile-home.png)
 
