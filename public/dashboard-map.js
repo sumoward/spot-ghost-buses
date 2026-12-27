@@ -3,10 +3,17 @@
 // AdvancedMarkerElement, PinElement, and a visible role="alert" error banner.
 
 const DUBLIN_CENTER = { lat: 53.3206, lng: -6.2603 };
+const MAX_MAP_MARKERS = 150;
 const FT_CLARET = '#990F3D';
 const FT_CLARET_BORDER = '#660A28';
 const FT_TEAL = '#0D7680';
 const FT_TEAL_BORDER = '#084E54';
+
+function coordinate(value) {
+  return typeof value === 'number' || (typeof value === 'string' && value.trim())
+    ? Number(value)
+    : NaN;
+}
 
 /**
  * Filter stops and attach community sighting counts for map rendering.
@@ -29,7 +36,7 @@ export function buildMapStops(stops, reports, activeRoute = '') {
   }
 
   const validStops = safeStops.filter(
-    (s) => s && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lon))
+    (s) => s && Math.abs(coordinate(s.lat)) <= 90 && Math.abs(coordinate(s.lon)) <= 180
   );
 
   let filtered = validStops;
@@ -60,7 +67,7 @@ export function buildMapStops(stops, reports, activeRoute = '') {
       sightings: countsByStop.get(id) || 0,
       latest_behaviour: latestByStop.get(id) || ''
     };
-  });
+  }).sort((a, b) => b.sightings - a.sightings).slice(0, MAX_MAP_MARKERS);
 }
 
 function showMapAlert(alertEl, containerEl, message) {
@@ -95,16 +102,10 @@ function buildInfoContent(stop) {
   return wrap;
 }
 
-export async function initDashboardMap({ containerEl, alertEl, summaryEl, stops, reports, activeRoute = '' }) {
+export async function initDashboardMap({
+  containerEl, alertEl, summaryEl, promptEl, buttonEl, loadStops, reports, activeRoute = ''
+}) {
   if (!containerEl) return;
-
-  const mapStops = buildMapStops(stops, reports, activeRoute);
-  if (summaryEl) {
-    const withSightings = mapStops.filter((s) => s.sightings > 0).length;
-    summaryEl.textContent = activeRoute
-      ? `Route ${activeRoute}: ${mapStops.length} mapped stop${mapStops.length === 1 ? '' : 's'} (${withSightings} with recent community reports).`
-      : `Showing ${mapStops.length} mapped Dublin stops (${withSightings} with recent community reports).`;
-  }
 
   let config;
   try {
@@ -123,11 +124,40 @@ export async function initDashboardMap({ containerEl, alertEl, summaryEl, stops,
     showMapAlert(
       alertEl,
       containerEl,
-      'Interactive Google Map is ready but not yet activated: set GOOGLE_MAPS_CLIENT_KEY (HTTP-referrer restricted) in Cloudflare Worker vars to enable live map tiles.'
+      'The interactive Google Map is not configured. The dashboard totals and reports are still available below.'
     );
     return;
   }
 
+  if (!buttonEl || !promptEl) return;
+  buttonEl.addEventListener('click', async () => {
+    if (buttonEl.disabled) return;
+    buttonEl.disabled = true;
+    if (alertEl) alertEl.hidden = true;
+    try {
+      const mapStops = buildMapStops(await loadStops(), reports, activeRoute);
+      await renderMap(containerEl, alertEl, mapStops, apiKey, mapId);
+      promptEl.hidden = true;
+      if (summaryEl) {
+        const withSightings = mapStops.filter((s) => s.sightings > 0).length;
+        summaryEl.textContent = activeRoute
+          ? `Route ${activeRoute}: ${mapStops.length} mapped stop${mapStops.length === 1 ? '' : 's'} (${withSightings} with recent community reports).`
+          : `Showing ${mapStops.length} mapped Dublin stops (${withSightings} with recent community reports).`;
+        summaryEl.hidden = false;
+      }
+    } catch (err) {
+      showMapAlert(
+        alertEl,
+        containerEl,
+        `Could not load the interactive map (${err && err.message ? err.message : 'unknown error'}).`
+      );
+      buttonEl.disabled = false;
+    }
+  });
+  promptEl.hidden = false;
+}
+
+async function renderMap(containerEl, alertEl, mapStops, apiKey, mapId) {
   window.process = window.process || { env: { NODE_ENV: 'production' } };
   window.gm_authFailure = () => {
     showMapAlert(
@@ -137,76 +167,56 @@ export async function initDashboardMap({ containerEl, alertEl, summaryEl, stops,
     );
   };
 
-  try {
-    const loaderUrl = '/vendor/js-api-loader/index.js';
-    const { setOptions, importLibrary } = await import(/* @vite-ignore */ loaderUrl);
-    setOptions({ key: apiKey, v: 'weekly', language: 'en-IE', region: 'IE' });
+  const loaderUrl = '/vendor/js-api-loader/index.js';
+  const { setOptions, importLibrary } = await import(/* @vite-ignore */ loaderUrl);
+  setOptions({ key: apiKey, v: 'weekly', language: 'en-IE', region: 'IE' });
 
-    const [{ Map: GoogleMap, InfoWindow, Polyline }, { AdvancedMarkerElement, PinElement }, { LatLngBounds }] =
-      await Promise.all([
-        importLibrary('maps'),
-        importLibrary('marker'),
-        importLibrary('core')
-      ]);
+  const [{ Map: GoogleMap, InfoWindow }, { AdvancedMarkerElement, PinElement }, { LatLngBounds }] =
+    await Promise.all([
+      importLibrary('maps'),
+      importLibrary('marker'),
+      importLibrary('core')
+    ]);
 
-    if (alertEl) alertEl.hidden = true;
-    containerEl.hidden = false;
+  containerEl.hidden = false;
 
-    const map = new GoogleMap(containerEl, {
-      center: mapStops[0] ? { lat: mapStops[0].lat, lng: mapStops[0].lng } : DUBLIN_CENTER,
-      zoom: 12,
-      mapId,
-      internalUsageAttributionIds: ['gmp_git_agentskills_v1'],
-      gestureHandling: 'cooperative',
-      mapTypeControl: false
+  const map = new GoogleMap(containerEl, {
+    center: mapStops[0] ? { lat: mapStops[0].lat, lng: mapStops[0].lng } : DUBLIN_CENTER,
+    zoom: 12,
+    mapId,
+    gestureHandling: 'cooperative',
+    mapTypeControl: false
+  });
+
+  const infoWindow = new InfoWindow();
+  const bounds = new LatLngBounds();
+
+  for (const stop of mapStops) {
+    const position = { lat: stop.lat, lng: stop.lng };
+    bounds.extend(position);
+
+    const hasSightings = stop.sightings > 0;
+    const pin = new PinElement({
+      background: hasSightings ? FT_CLARET : FT_TEAL,
+      borderColor: hasSightings ? FT_CLARET_BORDER : FT_TEAL_BORDER,
+      glyphColor: '#FFFFFF',
+      glyphText: hasSightings ? String(Math.min(stop.sightings, 99)) : '•'
     });
 
-    const infoWindow = new InfoWindow();
-    const bounds = new LatLngBounds();
+    const marker = new AdvancedMarkerElement({
+      map,
+      position,
+      title: `${stop.stop_name} (Stop ${stop.stop_code})`,
+      content: pin
+    });
 
-    for (const stop of mapStops) {
-      const position = { lat: stop.lat, lng: stop.lng };
-      bounds.extend(position);
+    marker.addListener('click', () => {
+      infoWindow.setContent(buildInfoContent(stop));
+      infoWindow.open({ anchor: marker, map });
+    });
+  }
 
-      const hasSightings = stop.sightings > 0;
-      const pin = new PinElement({
-        background: hasSightings ? FT_CLARET : FT_TEAL,
-        borderColor: hasSightings ? FT_CLARET_BORDER : FT_TEAL_BORDER,
-        glyphColor: '#FFFFFF',
-        glyphText: hasSightings ? String(Math.min(stop.sightings, 99)) : '•'
-      });
-
-      const marker = new AdvancedMarkerElement({
-        map,
-        position,
-        title: `${stop.stop_name} (Stop ${stop.stop_code})`,
-        content: pin
-      });
-
-      marker.addListener('click', () => {
-        infoWindow.setContent(buildInfoContent(stop));
-        infoWindow.open({ anchor: marker, map });
-      });
-    }
-
-    if (activeRoute && mapStops.length >= 2) {
-      new Polyline({
-        map,
-        path: mapStops.map((s) => ({ lat: s.lat, lng: s.lng })),
-        strokeColor: FT_CLARET,
-        strokeOpacity: 0.72,
-        strokeWeight: 4
-      });
-    }
-
-    if (mapStops.length >= 2) {
-      map.fitBounds(bounds, 36);
-    }
-  } catch (err) {
-    showMapAlert(
-      alertEl,
-      containerEl,
-      `Google Maps failed to initialize (${err && err.message ? err.message : 'unknown error'}).`
-    );
+  if (mapStops.length >= 2) {
+    map.fitBounds(bounds, 36);
   }
 }

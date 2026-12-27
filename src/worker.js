@@ -31,7 +31,10 @@ const SECURITY_HEADERS = {
 };
 
 const HTML_CSP =
-  "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://maps.googleapis.com https://maps.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://challenges.cloudflare.com https://maps.googleapis.com https://maps.gstatic.com; worker-src 'self' blob:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+const DASHBOARD_HTML_CSP =
+  "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://maps.googleapis.com https://maps.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://challenges.cloudflare.com https://maps.googleapis.com https://maps.gstatic.com https://www.google.com/maps/vt; worker-src 'self' blob:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 const CLIENT_REPORT_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
@@ -1223,7 +1226,7 @@ export default {
         if (!headers.has(k)) headers.set(k, v);
       }
       if (!headers.has('Content-Security-Policy')) {
-        headers.set('Content-Security-Policy', HTML_CSP);
+        headers.set('Content-Security-Policy', DASHBOARD_HTML_CSP);
       }
       const routeParam = (url.searchParams.get('route') || '').trim().toUpperCase();
       if (routeParam && /^[A-Z0-9]{1,8}$/.test(routeParam)) {

@@ -69,6 +69,17 @@ npm test
 7. Bind custom domains in Cloudflare Workers & Pages → Custom Domains (e.g. `spotghostbuses.com` primary, with `spotghostbuses.ie` redirecting to it). Protect `/admin`, `/admin.html`, and `/api/admin/*` on every hostname with Cloudflare Zero Trust Access, disable bypass hostnames/previews, and set `REQUIRE_ACCESS_IDENTITY=true`. Keep `ADMIN_TOKEN` configured: the Worker requires both the gateway-provided identity header and the bearer in this mode.
 8. Set `REQUIRE_IP_HASH_SALT=true` and `REQUIRE_TURNSTILE_CONFIG=true` in production. When separating existing device and IP salts, first put the current `IP_HASH_SALT` value into `DEVICE_HASH_SALT` before rotating the IP salt, so existing device identities remain valid.
 
+### Enabling the optional dashboard map
+
+In the Cloudflare Workers dashboard, set the `GOOGLE_MAPS_CLIENT_KEY` environment
+variable and, optionally, `GOOGLE_MAPS_MAP_ID` (defaults to `DEMO_MAP_ID`). Do not
+commit either value. The key is public by design: use a dedicated browser key
+restricted to your site's HTTP referrers and to the **Maps JavaScript API**.
+
+The dashboard works without a key. When configured, clicking **Load interactive
+map** sends third-party requests to Google Maps for the map and its tiles and may
+incur Google Maps charges.
+
 ### Refreshing Dublin stops from NTA/TFI GTFS
 
 Download the official TFI `GTFS_All.zip`, unzip it, and generate a D1 seed SQL file (streams `routes.txt`, `stops.txt`, `trips.txt`, and `stop_times.txt`):
