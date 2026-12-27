@@ -208,15 +208,18 @@
         : fetchJson('/api/stats'),
       activeRoute
         ? fetchJson('/api/reports?limit=20&route=' + encodeURIComponent(activeRoute))
-        : fetchJson('/api/reports?limit=20')
+        : fetchJson('/api/reports?limit=20'),
+      fetchJson('/api/stops/catalogue').catch(function () { return { stops: [] }; })
     ]).then(function (results) {
       var stats = results[0];
       var reportsData = results[1];
+      var stopsData = results[2] || { stops: [] };
       if (!stats || !reportsData) throw new Error('Missing data from the server.');
 
       var routeRows = Array.isArray(stats.by_route) ? stats.by_route : [];
       var behaviourRows = Array.isArray(stats.by_behaviour) ? stats.by_behaviour : [];
       var reports = Array.isArray(reportsData.reports) ? reportsData.reports : [];
+      var stops = Array.isArray(stopsData.stops) ? stopsData.stops : [];
 
       totalCountEl.textContent = String(Number(stats.total_approved_reports) || 0);
       returnedCountEl.textContent = String(reports.length);
@@ -234,6 +237,27 @@
 
       statusBox.hidden = true;
       main.hidden = false;
+
+      var mapEl = document.getElementById('route-map');
+      if (mapEl) {
+        import('/dashboard-map.js').then(function (mod) {
+          return mod.initDashboardMap({
+            containerEl: mapEl,
+            alertEl: document.getElementById('map-alert'),
+            summaryEl: document.getElementById('map-summary'),
+            stops: stops,
+            reports: reports,
+            activeRoute: activeRoute
+          });
+        }).catch(function (err) {
+          var alertEl = document.getElementById('map-alert');
+          if (alertEl) {
+            alertEl.textContent = 'Could not load map module (' + (err && err.message ? err.message : 'unknown error') + ').';
+            alertEl.hidden = false;
+          }
+          mapEl.hidden = true;
+        });
+      }
     }).catch(function (err) {
       console.error(err);
       main.hidden = true;

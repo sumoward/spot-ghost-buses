@@ -41,6 +41,9 @@ BUG_RATE_LIMIT_PER_HOUR = "5"
 # BUG_NOTIFY_FROM = "bugs@spotghostbuses.com"
 # Retention days for pending/rejected rows (used by scheduled purge)
 PENDING_RETENTION_DAYS = "90"
+# Optional Google Maps Platform browser key (restrict by HTTP referrer + Maps JS API; never commit real keys)
+GOOGLE_MAPS_CLIENT_KEY = ""
+GOOGLE_MAPS_MAP_ID = "DEMO_MAP_ID"
 
 # Configure secrets via `wrangler secret put` (never commit secrets):
 #   TURNSTILE_SECRET_KEY
