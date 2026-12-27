@@ -29,7 +29,8 @@ RATE_LIMIT_PER_HOUR = "20"
 # Stricter rate limit per IP hash per rolling hour for unverified /api/agent posts when Turnstile is enabled
 AGENT_RATE_LIMIT_PER_HOUR = "5"
 # Public Turnstile site key (leave empty for local dev / Turnstile disabled)
-TURNSTILE_SITE_KEY = ""
+TURNSTILE_SITE_KEY = "0x4AAAAAAG7SN0pbd8eGkldn"
+TURNSTILE_HOSTNAME = "spotghostbuses.com"
 TURNSTILE_ACTION = "report"
 # Enable these flags on the production deployment after setting its secrets and Access policy.
 REQUIRE_IP_HASH_SALT = "false"
