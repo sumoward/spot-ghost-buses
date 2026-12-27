@@ -247,6 +247,22 @@
         </div>
       </div>
 
+      <section class="panel" aria-labelledby="map-h" style="background:#FFF1E5;border-top:4px solid #990F3D;">
+        <h2 id="map-h" style="font-family:Georgia,serif;color:#262A33;">Route &amp; Sightings Map</h2>
+        <p id="map-summary" style="margin:0 0 0.5rem;font-size:0.9rem;color:#262A33;" hidden></p>
+        <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.75rem;font-size:0.85rem;color:#262A33;">
+          <span><strong style="color:#990F3D;">●</strong> Stop with recent sightings</span>
+          <span><strong style="color:#0D7680;">●</strong> Mapped route stop</span>
+          <span><a href="/dashboard?route=14">Focus Route 14</a></span>
+        </div>
+        <div id="map-load-prompt" class="status-box" hidden>
+          <p id="map-load-note" style="margin:0;">Loading the map fetches tiles from Google Maps.</p>
+          <button type="button" id="map-load-button" aria-describedby="map-load-note">Load interactive map</button>
+        </div>
+        <div id="map-alert" class="status-box error" role="alert" hidden></div>
+        <div id="route-map" style="width:100%;height:440px;border:2px solid #262A33;border-radius:10px;background:#F2DFCE;" aria-label="Interactive Google Map of Dublin bus stops and recent ghost-bus sightings" hidden></div>
+      </section>
+
       <section class="panel" aria-labelledby="by-route-h">
         <h2 id="by-route-h">Totals by route</h2>
         <div id="by-route-body">

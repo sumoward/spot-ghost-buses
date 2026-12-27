@@ -234,6 +234,31 @@
 
       statusBox.hidden = true;
       main.hidden = false;
+
+      var mapEl = document.getElementById('route-map');
+      if (mapEl) {
+        import('/dashboard-map.js').then(function (mod) {
+          return mod.initDashboardMap({
+            containerEl: mapEl,
+            alertEl: document.getElementById('map-alert'),
+            summaryEl: document.getElementById('map-summary'),
+            promptEl: document.getElementById('map-load-prompt'),
+            buttonEl: document.getElementById('map-load-button'),
+            loadStops: function () {
+              return fetchJson('/api/stops/catalogue').then(function (data) { return data.stops; });
+            },
+            reports: reports,
+            activeRoute: activeRoute
+          });
+        }).catch(function (err) {
+          var alertEl = document.getElementById('map-alert');
+          if (alertEl) {
+            alertEl.textContent = 'Could not load map module (' + (err && err.message ? err.message : 'unknown error') + ').';
+            alertEl.hidden = false;
+          }
+          mapEl.hidden = true;
+        });
+      }
     }).catch(function (err) {
       console.error(err);
       main.hidden = true;
