@@ -18,13 +18,13 @@
 
       <div class="card" id="auth-card">
         <h2>Administrator sign-in</h2>
-        <p class="muted">Enter your <code>ADMIN_TOKEN</code> (stored only in this browser tab's session memory). Protect <code>/admin.html</code> and <code>/api/admin/*</code> behind Cloudflare Access for two-layer security.</p>
-        <div class="field">
-          <label for="admin-token">Admin bearer token</label>
+        <p class="muted">Sign in through Cloudflare Access with the one-time PIN sent to the allowed email — no admin token is needed. The token field only appears if that sign-in is rejected, as a fallback for when Access identity is turned off.</p>
+        <div class="field" id="token-field" hidden>
+          <label for="admin-token">Admin bearer token (fallback)</label>
           <input id="admin-token" type="password" autocomplete="off" placeholder="Paste ADMIN_TOKEN">
         </div>
         <div class="row-actions">
-          <button type="button" class="btn btn-primary btn-small" id="load-btn">Unlock &amp; Load</button>
+          <button type="button" class="btn btn-primary btn-small" id="load-btn">Load admin data</button>
           <button type="button" class="btn btn-secondary btn-small" id="logout-btn" hidden>Lock</button>
         </div>
         <p class="muted" id="admin-status" aria-live="polite" style="margin-top:10px;"></p>

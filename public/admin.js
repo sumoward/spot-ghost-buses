@@ -14,21 +14,20 @@ function getToken() {
 
 async function authedFetch(url, opts = {}) {
   const token = getToken();
+  // No token entered: send no Authorization header at all, so a valid
+  // Cloudflare Access (PIN) session authorizes the request on its own.
   return fetch(url, {
     ...opts,
     headers: {
       ...(opts.headers || {}),
-      Authorization: `Bearer ${token}`
+      // Custom header: CSRF guard for cookie-authenticated admin calls.
+      'X-Admin-Request': '1',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
     }
   });
 }
 
 async function loadAll() {
-  const token = getToken();
-  if (!token) {
-    $('admin-status').textContent = 'Enter ADMIN_TOKEN first.';
-    return;
-  }
   $('admin-status').textContent = 'Loading admin data…';
   try {
     const status = $('status-select').value;
@@ -44,10 +43,15 @@ async function loadAll() {
     const sumData = await sumRes.json();
     const listData = await listRes.json();
     if (!sumRes.ok || !listRes.ok) {
-      $('admin-status').textContent = sumData.error || listData.error || 'Unauthorized.';
+      // Token-free (Access PIN) sign-in did not authorize: only now reveal
+      // the token field, as a fallback for when Access identity is off.
+      $('token-field').hidden = false;
+      $('admin-status').textContent =
+        `${sumData.error || listData.error || 'Unauthorized.'} If you have not signed in through Cloudflare Access, reload and enter the PIN; otherwise enter ADMIN_TOKEN and load again.`;
       $('admin-workspace').hidden = true;
       return;
     }
+    $('token-field').hidden = true;
 
     $('admin-workspace').hidden = false;
     $('logout-btn').hidden = false;
@@ -178,5 +182,9 @@ $('logout-btn').onclick = () => {
   $('admin-token').value = '';
   $('admin-workspace').hidden = true;
   $('logout-btn').hidden = true;
-  $('admin-status').textContent = 'Locked.';
+  $('admin-status').textContent = 'Locked. Reload to sign in again through Cloudflare Access.';
 };
+
+// PIN-only first: try loading straight away with the Access session; the
+// token field only appears if that is rejected (see loadAll).
+loadAll();

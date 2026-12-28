@@ -36,10 +36,12 @@ TURNSTILE_ACTION = "report"
 # Enable these flags on the production deployment after setting its secrets and Access policy.
 REQUIRE_IP_HASH_SALT = "false"
 REQUIRE_TURNSTILE_CONFIG = "true"
-REQUIRE_ACCESS_IDENTITY = "false"
-# Needed before REQUIRE_ACCESS_IDENTITY = "true": the Worker verifies the signed Access token.
-# ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
-# ACCESS_AUD = "application audience tag from Zero Trust"
+# PIN-only admin: with this on, a valid signed Cloudflare Access assertion
+# (one-time PIN for the allowed email) authorizes /api/admin/* on its own and
+# a bearer token alone is rejected. Roll back by setting this to "false".
+REQUIRE_ACCESS_IDENTITY = "true"
+ACCESS_TEAM_DOMAIN = "spotghostbuses.cloudflareaccess.com"
+ACCESS_AUD = "65d960c644fab2fe1a50f7d3d567b517761d4934ad00f7f7edd2c3f4f3a5fbd0"
 # Max bug reports per IP hash per rolling hour
 BUG_RATE_LIMIT_PER_HOUR = "5"
 # Optional bug-report email notification (needs Cloudflare Email Service:

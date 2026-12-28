@@ -66,7 +66,7 @@ npm test
    npx wrangler secret put TURNSTILE_SECRET_KEY
    ```
 6. Deploy the Worker + static PWA assets: `npm run deploy`
-7. Bind custom domains in Cloudflare Workers & Pages → Custom Domains (e.g. `spotghostbuses.com` primary, with `spotghostbuses.ie` redirecting to it). Protect `/admin`, `/admin.html`, and `/api/admin/*` on every hostname with Cloudflare Zero Trust Access, disable bypass hostnames/previews, and set `REQUIRE_ACCESS_IDENTITY=true`. Keep `ADMIN_TOKEN` configured: the Worker requires both the bearer and a valid signed Access token in this mode, so set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` first.
+7. Bind custom domains in Cloudflare Workers & Pages → Custom Domains (e.g. `spotghostbuses.com` primary, with `spotghostbuses.ie` redirecting to it). Protect `/admin`, `/admin.html`, and `/api/admin/*` on every hostname with Cloudflare Zero Trust Access, disable bypass hostnames/previews, and set `REQUIRE_ACCESS_IDENTITY=true`. Set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` first: in this mode a valid signed Access token (one-time PIN for the allowed email) authorizes the admin API on its own — PIN-only sign-in, no bearer token needed — and a bearer token on its own is rejected. Keep `ADMIN_TOKEN` configured as a break-glass fallback for when `REQUIRE_ACCESS_IDENTITY` is rolled back to `false`.
 8. Set `REQUIRE_IP_HASH_SALT=true` and `REQUIRE_TURNSTILE_CONFIG=true` in production. When separating existing device and IP salts, first put the current `IP_HASH_SALT` value into `DEVICE_HASH_SALT` before rotating the IP salt, so existing device identities remain valid.
 
 ### Enabling the optional dashboard map

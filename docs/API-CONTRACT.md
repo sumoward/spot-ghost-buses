@@ -331,7 +331,7 @@ Every submission writes a `moderation_log` row (`actor='system'`, action ∈ `au
 
 ### 7.3 Admin endpoints
 
-Auth: `Authorization: Bearer <ADMIN_TOKEN>` compared constant-time against `env.ADMIN_TOKEN`. Missing header/prefix, unset `ADMIN_TOKEN`, or mismatch → `401 { ok:false, error:"Unauthorized" }`. When `REQUIRE_ACCESS_IDENTITY=true`, the Worker also requires a valid signed `Cf-Access-Jwt-Assertion` for `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, and records its email as actor. Missing configuration fails closed. The plain email header is ignored. Ten failed tokens from one connection in 15 minutes (`ADMIN_MAX_FAILURES`) → `429`; this needs migration 0009.
+Auth: when `REQUIRE_ACCESS_IDENTITY=true` (production), a valid signed `Cf-Access-Jwt-Assertion` for `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` authorizes on its own — PIN-only sign-in through Cloudflare Access, no bearer token needed — and its email is recorded as actor. A correct `Authorization: Bearer <ADMIN_TOKEN>` may accompany it, a wrong one is rejected, and a bearer token on its own is rejected in this mode. State-changing requests authorized by the Access assertion alone must also send `X-Admin-Request: 1` (CSRF guard for cookie authentication; the admin UI sends it). Missing Access configuration fails closed and the plain email header is ignored. When `REQUIRE_ACCESS_IDENTITY` is not `true`, auth is the bearer token alone, compared constant-time against `env.ADMIN_TOKEN`; missing header/prefix, unset `ADMIN_TOKEN`, or mismatch → `401 { ok:false, error:"Unauthorized" }`. Ten failed tokens from one connection in 15 minutes (`ADMIN_MAX_FAILURES`) → `429`; this needs migration 0009.
 
 #### `GET /api/admin/reports?status=`
 
