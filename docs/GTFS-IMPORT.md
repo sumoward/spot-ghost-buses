@@ -31,7 +31,8 @@ What the script does:
 - Filters to the Greater Dublin Area bounding box: lat 53.05–53.70, lon −6.75 to −5.95. Stops outside this box are dropped.
 - Uses `stop_code` when present, otherwise falls back to `stop_id`.
 - Emits one `INSERT OR REPLACE INTO stops (...)` per stop. When route, trip and stop-time datasets are present, it fills `routes_hint`. Rows include the requested feed version (default `gtfs-YYYY-MM-DD`).
-- When `routes.txt` is present, it also writes rows into `routes`.
+- When `routes.txt`, `trips.txt` and `stop_times.txt` are present, it writes routes that serve at least one in-area stop. If operators share a number, Dublin Bus wins, then Go-Ahead Ireland, then the busiest; collisions are listed on stderr. `agency.txt` supplies operator names.
+- Finally, it deletes rows from any other feed version, so **always pass a new version name** ending in the feed date (`tfi-gtfs-2027-01-15`). `/api/health` reports the age and flags feeds older than 45 days.
 - Writes a leading comment: `-- Imported from NTA/TFI GTFS (<feed-version>)`.
 
 ## 3. The generated migration
@@ -50,7 +51,7 @@ stops(stop_id TEXT PRIMARY KEY, stop_code TEXT, stop_name TEXT NOT NULL,
 Naming rules:
 
 - Use a number after the current migrations (`0001_init.sql`, `0002_indexes.sql`).
-- Use a new number for each refresh. The import upserts rows; it does not delete retired routes or stops. Review removals separately.
+- Use a new number for each refresh. The import replaces the catalogue, removing retired routes and stops.
 
 ## 4. Applying to D1 — local and remote
 

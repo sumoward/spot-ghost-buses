@@ -15,6 +15,7 @@ import {
   sha256Hex,
   validateReportPayload
 } from './lib/validation.js';
+import { addressBucket, verifyAccessIdentity } from './lib/security.js';
 
 const PUBLIC_CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -57,6 +58,17 @@ function getClientIp(request) {
   );
 }
 
+// Every stored address hash goes through here so per-connection limits share one key.
+function hashAddress(request, env) {
+  return sha256Hex(`${env.IP_HASH_SALT || 'spot-ghost-buses-dev-salt'}:${addressBucket(getClientIp(request))}`);
+}
+
+// Comma-separated so the apex and www hostnames can both pass the bot check.
+function turnstileHostnameAllowed(env, hostname) {
+  const allowed = String(env.TURNSTILE_HOSTNAME || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  return !allowed.length || allowed.includes(String(hostname || '').toLowerCase());
+}
+
 function reportRateLimit(env) {
   return Math.max(1, Number(env.RATE_LIMIT_PER_HOUR || 20));
 }
@@ -82,7 +94,7 @@ async function verifyTurnstile(token, ip, env) {
       return { ok: false, status: 503, error: 'Bot check service temporarily unavailable. Please try again.' };
     }
     const data = await res.json();
-    if (!data?.success || (env.TURNSTILE_HOSTNAME && data.hostname !== env.TURNSTILE_HOSTNAME) ||
+    if (!data?.success || !turnstileHostnameAllowed(env, data.hostname) ||
         (env.TURNSTILE_ACTION && data.action !== env.TURNSTILE_ACTION)) {
       return { ok: false, error: 'Bot check failed. Please retry.' };
     }
@@ -103,23 +115,50 @@ function timingSafeEqualStr(a, b) {
   return diff === 0;
 }
 
-function isAdminAuthorized(request, env) {
-  if (!env?.ADMIN_TOKEN) {
-    return { ok: false, actor: null };
-  }
+const ADMIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+
+function hasAdminToken(request, env) {
   const auth = request.headers.get('Authorization') || '';
-  const prefix = 'Bearer ';
-  if (!auth.startsWith(prefix)) {
-    return { ok: false, actor: null };
+  return Boolean(env?.ADMIN_TOKEN) && auth.startsWith('Bearer ') &&
+    timingSafeEqualStr(auth.slice('Bearer '.length), env.ADMIN_TOKEN);
+}
+
+/**
+ * Returns { actor } when authorized, or { response } to send back.
+ * Failures are counted per connection; the count is skipped (not enforced)
+ * until migration 0009 has been applied.
+ */
+async function authorizeAdmin(request, env) {
+  const unauthorized = { response: json({ ok: false, error: 'Unauthorized' }, 401) };
+  if (!env?.ADMIN_TOKEN) return unauthorized;
+
+  const maxFailures = Math.max(1, Number(env.ADMIN_MAX_FAILURES || 10));
+  const now = Date.now();
+  let ipHash = null;
+  if (env.DB) {
+    ipHash = await hashAddress(request, env);
+    try {
+      const row = await env.DB.prepare(
+        'SELECT COUNT(*) AS cnt FROM admin_auth_failures WHERE ip_hash = ? AND created_at >= ?'
+      ).bind(ipHash, new Date(now - ADMIN_FAILURE_WINDOW_MS).toISOString()).first();
+      if (Number(row?.cnt || 0) >= maxFailures) {
+        return { response: json({ ok: false, error: 'Too many failed sign-ins. Try again later.' }, 429, { 'Retry-After': '900' }) };
+      }
+    } catch {
+      ipHash = null;
+    }
   }
-  const token = auth.slice(prefix.length);
-  if (!timingSafeEqualStr(token, env.ADMIN_TOKEN)) {
-    return { ok: false, actor: null };
+
+  const email = env.REQUIRE_ACCESS_IDENTITY === 'true' ? await verifyAccessIdentity(request, env) : null;
+  if (hasAdminToken(request, env) && (env.REQUIRE_ACCESS_IDENTITY !== 'true' || email)) {
+    return { actor: email || 'admin-token' };
   }
-  const cfEmail = request.headers.get('Cf-Access-Authenticated-User-Email');
-  const requiresAccess = env.REQUIRE_ACCESS_IDENTITY === 'true';
-  if (requiresAccess && !cfEmail) return { ok: false, actor: null };
-  return { ok: true, actor: requiresAccess ? cfEmail : 'admin-token' };
+  // Only count real guesses; a request with no credentials is not an attempt.
+  if (ipHash && request.headers.get('Authorization')) {
+    await env.DB.prepare('INSERT INTO admin_auth_failures (ip_hash, created_at) VALUES (?, ?)')
+      .bind(ipHash, new Date(now).toISOString()).run();
+  }
+  return unauthorized;
 }
 
 function isAgentKeyAuthorized(request, env) {
@@ -141,6 +180,16 @@ function getDbCache(db) {
     catalogueCache.set(db, entry);
   }
   return entry;
+}
+
+const FEED_STALE_DAYS = 45;
+
+function feedAge(version, now = Date.now()) {
+  const date = String(version || '').match(/\d{4}-\d{2}-\d{2}$/)?.[0];
+  const time = date ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  if (!Number.isFinite(time)) return { feed_age_days: null, feed_stale: true };
+  const days = Math.max(0, Math.floor((now - time) / 86400000));
+  return { feed_age_days: days, feed_stale: days > FEED_STALE_DAYS };
 }
 
 function inferDirectionsFromName(longName) {
@@ -430,6 +479,14 @@ async function resolveCanonicalRouteAndStop(env, route, stopId, stopName) {
   };
 }
 
+// The app offers a fixed list of directions per route. Anything else is free text.
+async function isKnownDirection(env, { route, direction }) {
+  if (!direction) return true;
+  if (/^(?:north|south|east|west|in|out)bound$/i.test(direction)) return true;
+  const { routes } = await getRouteCatalogue(env);
+  return Boolean(routes.find((r) => r.route === route)?.directions?.includes(direction));
+}
+
 async function existingReport(env, id, deviceHash) {
   const stored = await env.DB.prepare(
     `SELECT id, created_at, occurred_at, report_mode, route, stop_id, stop_name,
@@ -454,7 +511,7 @@ async function handleCreateReport(request, env, rawPayload) {
   }
   const salt = env.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
   const ip = getClientIp(request);
-  const ip_hash = await sha256Hex(`${salt}:${ip}`);
+  const ip_hash = await hashAddress(request, env);
   const deviceToken = String(rawPayload?.device_token || request.headers.get('X-Device-Token') || '').trim();
   const device_token_hash = deviceToken
     ? await sha256Hex(`${env.DEVICE_HASH_SALT || salt}:device:${deviceToken}`)
@@ -563,7 +620,9 @@ async function handleCreateReport(request, env, rawPayload) {
     `SELECT
        (SELECT COUNT(*) FROM reports WHERE ip_hash = ? AND created_at >= ?) AS ip_cnt,
        CASE WHEN ? THEN (SELECT COUNT(*) FROM reports WHERE device_token_hash = ? AND created_at >= ?) ELSE 0 END AS burst_cnt,
-       (SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status IN ('approved', 'pending') LIMIT 1) AS dup_id`
+       (SELECT id FROM reports WHERE dedupe_key = ? AND occurred_at >= ? AND occurred_at <= ? AND status IN ('approved', 'pending') LIMIT 1) AS dup_id,
+       (SELECT COUNT(*) FROM reports WHERE ip_hash = ? AND occurred_at >= ? AND occurred_at <= ?
+          AND route = ? AND stop_name = ? AND behaviour = ? AND status IN ('approved', 'pending')) AS repeat_cnt`
   )
     .bind(
       ip_hash,
@@ -573,7 +632,13 @@ async function handleCreateReport(request, env, rawPayload) {
       burstSince,
       dedupe_key,
       dedupeFrom,
-      dedupeTo
+      dedupeTo,
+      ip_hash,
+      dedupeFrom,
+      dedupeTo,
+      report.route,
+      report.stop_name,
+      report.behaviour
     )
     .first();
 
@@ -595,6 +660,9 @@ async function handleCreateReport(request, env, rawPayload) {
 
   const existingDupId = guardsRow?.dup_id || null;
 
+  // Several people at one stop can share an address (school or mobile network), so a few
+  // matching reports are fine; past that they wait for review rather than being dropped.
+  const maxRepeats = Math.max(1, Number(env?.ADDRESS_REPEAT_LIMIT || 3));
   const modCheck = needsManualModeration(report);
   const autoApprove = String(env?.AUTO_APPROVE ?? 'true').toLowerCase() === 'true';
 
@@ -614,6 +682,14 @@ async function handleCreateReport(request, env, rawPayload) {
     status = 'pending';
     modAction = 'auto_flag';
     modReason = modCheck.reason;
+  } else if (Number(guardsRow?.repeat_cnt || 0) >= maxRepeats) {
+    status = 'pending';
+    modAction = 'auto_flag';
+    modReason = 'address_repeat';
+  } else if (!await isKnownDirection(env, report)) {
+    status = 'pending';
+    modAction = 'auto_flag';
+    modReason = 'free_text_direction';
   } else if (autoApprove) {
     status = 'approved';
     modAction = 'auto_approve';
@@ -731,7 +807,7 @@ async function handleWithdrawReport(request, env, id, pending) {
     if (env.REQUIRE_IP_HASH_SALT === 'true' && !env.IP_HASH_SALT) {
       return json({ ok: false, error: 'Pending Undo is temporarily unavailable.' }, 503);
     }
-    const ipHash = await sha256Hex(`${env.IP_HASH_SALT || 'spot-ghost-buses-dev-salt'}:${getClientIp(request)}`);
+    const ipHash = await hashAddress(request, env);
     const oneHourAgo = new Date(now.getTime() - 3600_000).toISOString();
     statements.push(
       env.DB.prepare(`INSERT INTO report_cancellations (report_id, device_token_hash, created_at, ip_hash)
@@ -920,8 +996,7 @@ async function handleCreateBugReport(request, env, body, ctx) {
   const ip = getClientIp(request);
   const turnstile = await verifyTurnstile(body?.turnstile_token, ip, env);
   if (!turnstile.ok) return json({ ok: false, code: 'turnstile', error: turnstile.error }, turnstile.status || 403);
-  const salt = env.IP_HASH_SALT || 'spot-ghost-buses-dev-salt';
-  const ip_hash = await sha256Hex(`${salt}:${ip}`);
+  const ip_hash = await hashAddress(request, env);
   const maxPerHour = Math.max(1, Number(env?.BUG_RATE_LIMIT_PER_HOUR || 5));
   const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   const row = await env.DB.prepare(
@@ -947,8 +1022,8 @@ async function handleCreateBugReport(request, env, body, ctx) {
 }
 
 async function handleAdminBugList(request, env, url) {
-  const auth = isAdminAuthorized(request, env);
-  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const auth = await authorizeAdmin(request, env);
+  if (auth.response) return auth.response;
   if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
   const status = url.searchParams.get('status') || 'all';
   if (!['all', 'new', 'read', 'done'].includes(status)) {
@@ -966,8 +1041,8 @@ async function handleAdminBugList(request, env, url) {
 }
 
 async function handleAdminBugStatus(request, env, id) {
-  const auth = isAdminAuthorized(request, env);
-  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const auth = await authorizeAdmin(request, env);
+  if (auth.response) return auth.response;
   if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
   const body = await request.json().catch(() => null);
   const status = String(body?.status || '');
@@ -980,8 +1055,8 @@ async function handleAdminBugStatus(request, env, id) {
 }
 
 async function handleAdminSummary(request, env) {
-  const auth = isAdminAuthorized(request, env);
-  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const auth = await authorizeAdmin(request, env);
+  if (auth.response) return auth.response;
   if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
 
   const { results: statusRows } = await env.DB.prepare(
@@ -1022,8 +1097,8 @@ async function handleAdminSummary(request, env) {
 }
 
 async function handleAdminList(request, env, url) {
-  const auth = isAdminAuthorized(request, env);
-  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const auth = await authorizeAdmin(request, env);
+  if (auth.response) return auth.response;
 
   const status = url.searchParams.get('status') || 'pending';
   const allowed = ['all', 'pending', 'approved', 'rejected', 'duplicate', 'withdrawn'];
@@ -1056,8 +1131,8 @@ async function handleAdminList(request, env, url) {
 }
 
 async function handleAdminDelete(request, env, id) {
-  const auth = isAdminAuthorized(request, env);
-  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const auth = await authorizeAdmin(request, env);
+  if (auth.response) return auth.response;
   if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
 
   let changes = 0;
@@ -1079,8 +1154,8 @@ async function handleAdminDelete(request, env, id) {
 }
 
 async function handleAdminExport(request, env, format) {
-  const auth = isAdminAuthorized(request, env);
-  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const auth = await authorizeAdmin(request, env);
+  if (auth.response) return auth.response;
   if (!env?.DB) return json({ ok: false, error: 'Database binding DB is not configured.' }, 500);
 
   const { results } = await env.DB.prepare(
@@ -1115,8 +1190,8 @@ async function handleAdminExport(request, env, format) {
 }
 
 async function handleAdminModerate(request, env, id) {
-  const auth = isAdminAuthorized(request, env);
-  if (!auth.ok) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const auth = await authorizeAdmin(request, env);
+  if (auth.response) return auth.response;
 
   const body = await request.json().catch(() => ({}));
   const actionMap = {
@@ -1171,9 +1246,10 @@ function buildLlmsTxt(origin) {
     'Content-Type: text/plain',
     '',
     'One-line format:',
-    'GHOST route=14 stop="Ballinteer (Broadford Rd)" behaviour=disappeared direction="Northbound" time=2026-12-21T08:15:00Z note="Counted down to 1 min then vanished"',
+    'GHOST route=14 stop="Ballinteer (Broadford Rd)" behaviour=disappeared direction="Northbound" time=2026-12-21T08:15:00Z',
     '',
     'Allowed behaviour values: disappeared | shown_never_came | never_came | drove_past_full',
+    'An optional note="..." is held for human review before the report is published. Do not include personal details.',
     'Omit time= for a live "now" report; include ISO-8601 time= for an earlier incident.',
     '',
     '## Query public open data',
@@ -1276,10 +1352,12 @@ export default {
         db_ok: dbOk,
         submissions_paused: String(env?.SUBMISSIONS_PAUSED || 'false').toLowerCase() === 'true',
         auto_approve: String(env?.AUTO_APPROVE ?? 'true').toLowerCase() === 'true',
-        turnstile_site_key: env?.TURNSTILE_SITE_KEY || '',
+        // Without the secret the check is not enforced, so do not make browsers load it.
+        turnstile_site_key: env?.TURNSTILE_SECRET_KEY ? env.TURNSTILE_SITE_KEY || '' : '',
         turnstile_action: env?.TURNSTILE_ACTION || 'report',
         using_default_salt: !env?.IP_HASH_SALT,
-        feed_version: activeFeedVersion
+        feed_version: activeFeedVersion,
+        ...feedAge(activeFeedVersion)
       });
     }
 
@@ -1488,7 +1566,7 @@ export default {
 
     if (env.REQUIRE_ACCESS_IDENTITY === 'true' &&
         ['/admin', '/admin.html'].includes(pathname) &&
-        !request.headers.get('Cf-Access-Authenticated-User-Email')) {
+        !await verifyAccessIdentity(request, env)) {
       return json({ ok: false, error: 'Unauthorized' }, 401);
     }
 
@@ -1529,5 +1607,20 @@ export default {
       .bind(cutoff)
       .run();
     await env.DB.prepare('DELETE FROM report_cancellations WHERE created_at < ?').bind(cutoff).run();
+
+    const cutoffFor = (value, fallback, min) =>
+      new Date(Date.now() - Math.max(min, Number(value || fallback)) * 86400000).toISOString();
+    // Published reports stay, but lose the hashes (the dedupe key embeds one) once abuse checks no longer need them.
+    await env.DB.prepare(
+      "UPDATE reports SET ip_hash = '', device_token_hash = '', dedupe_key = '' WHERE created_at < ? AND ip_hash != ''"
+    ).bind(cutoffFor(env.HASH_RETENTION_DAYS, 30, 1)).run();
+    for (const [sql, before] of [
+      ['DELETE FROM bug_reports WHERE created_at < ?', cutoffFor(env.BUG_RETENTION_DAYS, 90, 7)],
+      ['DELETE FROM admin_auth_failures WHERE created_at < ?', cutoffFor(1, 1, 1)]
+    ]) {
+      try {
+        await env.DB.prepare(sql).bind(before).run();
+      } catch { /* table arrives with migration 0008 / 0009 */ }
+    }
   }
 };

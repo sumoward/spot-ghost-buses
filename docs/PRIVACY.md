@@ -1,7 +1,7 @@
 # Privacy — in plain English (Spot Ghost Buses)
 
 > Source of truth for the public page at `public/privacy.html`. Keep both in sync.
-> Last updated: 2026-12-21
+> Last updated: 2026-12-28
 
 Spot Ghost Buses is a free, community-run tool for reporting "ghost buses" in Dublin — buses that
 show on TFI Live or stop displays but vanish or never arrive. Reports become open public evidence
@@ -11,7 +11,8 @@ long we keep it, and your rights, in plain English.
 ## What we never collect
 
 - **Accounts.** No sign-up, no login, no username, no password.
-- **Emails or names.** We never ask for them.
+- **Emails or names on ghost bus reports.** We never ask for them. The separate bug form has an optional
+  contact box.
 - **Tracking cookies.** No ad trackers, no analytics cookies, no cross-site tracking. The app keeps a
   small amount of data *on your own device* (saved "usual journey", offline outbox, random device
   token) purely so the app works; it never leaves your device except as part of a report.
@@ -32,8 +33,8 @@ long we keep it, and your rights, in plain English.
 - Rate limiting and duplicate detection need to tell "same connection" without knowing *which*
   connection.
 - Your IP is passed through SHA-256 together with a secret **salt** (`IP_HASH_SALT`, server secret,
-  never committed). The result is a one-way scrambled code that cannot be reversed, and it changes
-  entirely if the salt changes.
+  never committed). The result is a one-way scrambled code that cannot practically be reversed
+  without the salt. We still treat it as personal data and delete it (see Retention).
 - Only the hash is stored; hashes are used only for rate limiting and duplicate detection and are
   **never included in public exports**.
 
@@ -43,17 +44,18 @@ long we keep it, and your rights, in plain English.
   bursts get a friendly 429 message, not a silent drop.
 - **Duplicate detection:** same route/stop/behaviour in a short window from the same device/connection
   is flagged as a possible duplicate and not double-counted in tallies.
-- **Bot check:** optional Cloudflare Turnstile challenge.
+- **Bot check:** when switched on, Cloudflare Turnstile. The browser then loads a Cloudflare script, which
+  receives the IP address and technical browser details.
 - **Text limits:** notes capped (280 chars) and sanitised.
 - **Kill switch:** `SUBMISSIONS_PAUSED` env flag pauses all submissions instantly.
 
 ## Moderation
 
-- Every report starts **pending**.
-- Clean reports (valid route/stop, no profanity, no links) may be auto-approved (`AUTO_APPROVE`).
+- Reports with only a valid route, stop and standard options are published automatically (`AUTO_APPROVE`).
+- Notes, typed-in directions, and many matching reports from one connection are held **pending** for review.
 - Profanity or links → flagged for **human review** in a manual moderation queue.
-- Moderation is by the project maintainer only, behind an access-controlled admin area
-  (`/api/admin/*` behind Cloudflare Access). All actions are recorded in `moderation_log`.
+- Moderation is by the project maintainer only, in a token-protected admin area
+  (`/api/admin/*`). All actions are recorded in `moderation_log`.
 - Only **approved** reports appear on the public dashboard and in exports.
 
 ## Retention
@@ -61,8 +63,15 @@ long we keep it, and your rights, in plain English.
 - **Approved reports:** kept as open public evidence (no personal identifiers — see exports below).
 - **Pending / rejected / duplicate / withdrawn rows:** automatically purged after **90 days**
   (`PENDING_RETENTION_DAYS`, scheduled Worker cron).
-- Scrambled hashes live only on these rows, so unapproved hashes disappear on schedule; hashes on
-  approved rows remain but are one-way and salted.
+- **Hashes on approved reports:** removed after **30 days** (`HASH_RETENTION_DAYS`).
+- **Bug reports** (message, optional contact, page, browser type, IP hash): deleted after **90 days**
+  (`BUG_RETENTION_DAYS`).
+- **Failed admin sign-ins** (IP hash and time): deleted after about a day.
+
+## Google Maps
+
+Google Maps loads only when you choose **Load interactive map**. Google may then receive your IP address,
+device details and map usage data. We do not send reports or GPS location to Google.
 
 ## Public exports
 

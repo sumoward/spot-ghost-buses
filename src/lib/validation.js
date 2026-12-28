@@ -180,6 +180,10 @@ export function needsManualModeration(report) {
   if (PROFANITY_PATTERN.test(combined)) {
     return { flagged: true, reason: 'profanity_filter' };
   }
+  // Notes are published in open data, and no word list can catch names or allegations.
+  if (report.note) {
+    return { flagged: true, reason: 'has_note' };
+  }
   return { flagged: false, reason: '' };
 }
 

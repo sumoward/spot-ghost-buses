@@ -82,4 +82,4 @@ Import NTA/TFI GTFS stops/routes for stop autocomplete + nearest-stop by GPS; sc
 5. Public launch channel: parents WhatsApp first, then wider?
 
 ## Context numbers (for dashboard/about page, with caveats)
-Network sampled Ghost+No Show 2.45% (112 routes, RTPI audits 2023–2025, sampled stops not census); Route 14 1.55% sampled but failed lost-km standard 23/26 periods and EWT 24/26; 6,656 ghost-bus complaints Mar 2025–Feb 2026 not route-split. 13 FOIs pending (decisions ~20 Jan 2027) may supersede — cite dates/sources on any published figure.
+NTA-commissioned spot checks 2023–2025 (sampled stops, not a census): 49 of 14,462 observations (0.34%) were shown but never came ("No Show"); 305 (2.11%) arrived but were never shown ("Ghost" in the audits, the opposite of the passenger meaning). Do not quote the combined 2.45% as a ghost-bus rate. Route 14 failed the lost-km standard in 23/26 periods and EWT in 24/26; 6,656 ghost/no-show complaints Mar 2025–Feb 2026 are not route-split. 13 FOIs pending (decisions ~20 Jan 2027) may supersede — cite dates/sources on any published figure.

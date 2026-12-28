@@ -1135,6 +1135,8 @@ async function sendToServer(record, deviceToken) {
     if (res.ok && data.ok && data.id) {
       return { ok: true, id: data.id, status: data.status, createdAt: data.created_at };
     }
+    // The check was switched on after this page loaded: fetch the site key again before retrying.
+    if (res.status === 403 && data.code === 'turnstile' && !turnstileSiteKey) turnstileReady = false;
     const delay = Number(res.headers.get('Retry-After'));
     return {
       ok: false,
