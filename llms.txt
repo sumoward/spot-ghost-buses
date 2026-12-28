@@ -21,3 +21,5 @@ Omit time= for a live "now" report; provide ISO-8601 time= for an earlier incide
 
 ## Evidence archive
 https://github.com/sumoward/dublin-ghost-buses
+
+Reports with a note are held for human review before publication. Do not include personal details.

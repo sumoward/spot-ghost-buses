@@ -77,7 +77,9 @@ No DB required for the route itself; probes `SELECT 1` and active `feed_version`
   "submissions_paused": false,
   "auto_approve": true,
   "turnstile_site_key": "",
-  "feed_version": "seed-2026-12-21"
+  "feed_version": "seed-2026-12-21",
+  "feed_age_days": 7,
+  "feed_stale": false
 }
 ```
 
@@ -308,25 +310,28 @@ Decision order per submission:
 2. **Heuristic flag** (`needsManualModeration` over `stop_name + direction + note`):
    - URL/link pattern (`http(s)://`, `www.`, or `.<tld>/`) → `pending`, reason `contains_link`.
    - Profanity pattern (fixed word list) → `pending`, reason `profanity_filter`.
-3. **`AUTO_APPROVE=true`** (default) and not flagged → `approved`, reason `clean_report`.
-4. Otherwise → `pending`, reason `manual_moderation_enabled`.
+   - Any `note` → `pending`, reason `has_note`.
+3. **Repeat check:** three or more matching route/stop/behaviour reports from one connection within the dedupe window (`ADDRESS_REPEAT_LIMIT`) → `pending`, reason `address_repeat`.
+4. **Direction** not in the route's listed directions → `pending`, reason `free_text_direction`.
+5. **`AUTO_APPROVE=true`** (default) and not flagged → `approved`, reason `clean_report`.
+6. Otherwise → `pending`, reason `manual_moderation_enabled`.
 
 Every submission writes a `moderation_log` row (`actor='system'`, action ∈ `auto_approve | auto_flag | duplicate`).
 
 ### 7.2 Privacy properties (verified in code)
 
 - **No accounts, no cookies** (README); no PII collected beyond what the client sends.
-- IPs are never stored raw — only `SHA-256(salt:ip)`; device tokens only as `SHA-256(salt:device:token)`. Hashes never appear in any response.
+- IPs are never stored raw — only `SHA-256(salt:ip)`, with IPv6 reduced to its /64 prefix first; device tokens only as `SHA-256(salt:device:token)`. Hashes never appear in any response.
 - The app uses GPS only for on-device stop suggestions. Report endpoints ignore legacy coordinate inputs; public reports and exports exclude GPS including on older rows.
 - Free text (`stop_name`, `direction`, `note`) sanitized: control chars → space, whitespace collapsed, length-capped (120/80/280).
 - Public list/stats/export endpoints omit reporter coordinates; `note` is user text and is included in public responses/exports by design.
-- Turnstile is optional: if `TURNSTILE_SECRET_KEY` is unset, verification is skipped (`{ok:true, skipped:true}`); if set but no token supplied → `403 "Please complete the bot check and try again."`. Site key is publicly disclosed via `/api/health`.
+- Turnstile is optional: if `TURNSTILE_SECRET_KEY` is unset, verification is skipped (`{ok:true, skipped:true}`); if set but no token supplied → `403 "Please complete the bot check and try again."`. The site key appears in `/api/health` only when the secret is set, so browsers load the check only when it is enforced. `TURNSTILE_HOSTNAME` accepts a comma-separated list.
 - Admin token comparison is constant-time (`timingSafeEqualStr`).
-- **Retention:** a scheduled worker (cron `0 3 * * *`, `wrangler.toml`) deletes rows with status `pending|rejected|duplicate|withdrawn` older than `PENDING_RETENTION_DAYS` (default 90, min 7). Approved rows are never purged by this job.
+- **Retention:** a scheduled worker (cron `0 3 * * *`, `wrangler.toml`) deletes rows with status `pending|rejected|duplicate|withdrawn` older than `PENDING_RETENTION_DAYS` (default 90, min 7). Approved rows are kept, but `ip_hash`, `device_token_hash` and `dedupe_key` are blanked after `HASH_RETENTION_DAYS` (30). Bug reports are deleted after `BUG_RETENTION_DAYS` (90).
 
 ### 7.3 Admin endpoints
 
-Auth: `Authorization: Bearer <ADMIN_TOKEN>` compared constant-time against `env.ADMIN_TOKEN`. Missing header/prefix, unset `ADMIN_TOKEN`, or mismatch → `401 { ok:false, error:"Unauthorized" }`. When `REQUIRE_ACCESS_IDENTITY=true`, the Worker also requires the gateway-provided `Cf-Access-Authenticated-User-Email` header and records it as actor. Configure Cloudflare Access on all admin routes and disable bypass hostnames; the header is not independently verified by the Worker.
+Auth: `Authorization: Bearer <ADMIN_TOKEN>` compared constant-time against `env.ADMIN_TOKEN`. Missing header/prefix, unset `ADMIN_TOKEN`, or mismatch → `401 { ok:false, error:"Unauthorized" }`. When `REQUIRE_ACCESS_IDENTITY=true`, the Worker also requires a valid signed `Cf-Access-Jwt-Assertion` for `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, and records its email as actor. Missing configuration fails closed. The plain email header is ignored. Ten failed tokens from one connection in 15 minutes (`ADMIN_MAX_FAILURES`) → `429`; this needs migration 0009.
 
 #### `GET /api/admin/reports?status=`
 
@@ -381,6 +386,11 @@ Validation error messages (400, `errors[]`): route format, stop required, behavi
 | `RATE_LIMIT_PER_HOUR` | `20` (min 1) | §6.2 |
 | `DEDUPE_WINDOW_MINUTES` | `15` (min 1) | §6.1 |
 | `PENDING_RETENTION_DAYS` | `90` (min 7) | Scheduled purge of unapproved rows |
+| `HASH_RETENTION_DAYS` | `30` (min 1) | Blank hashes on older reports |
+| `BUG_RETENTION_DAYS` | `90` (min 7) | Delete bug reports |
+| `ADDRESS_REPEAT_LIMIT` | `3` (min 1) | Matching reports per connection before review |
+| `ADMIN_MAX_FAILURES` | `10` (min 1) | Failed admin tokens per 15 minutes |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | unset | Required when `REQUIRE_ACCESS_IDENTITY=true` |
 
 (Defaults confirmed in `src/worker.js` and `wrangler.toml` `[vars]`.)
 

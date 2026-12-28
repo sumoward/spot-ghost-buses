@@ -9,7 +9,7 @@ Over the past year, I pursued these "ghost buses" — particularly on Dublin Bus
 The released records (published openly under CC BY 4.0 at [sumoward/dublin-ghost-buses](https://github.com/sumoward/dublin-ghost-buses)) made the scale of the problem hard to ignore:
 - **6,656 "Ghost Bus / No show bus" complaints** logged by the NTA contact centre in a single 12-month window (1 March 2025 – 23 February 2026; network-wide, FOI 2026-0076 Record 044).
 - **Route 14 lost 75,985 km in 2025 (6.49% actual)** against a 2.0% contractual deductible cap, while published figures showed 4.32% after 25,436 km were classed as non-deductible (FOI 2026-0030 Record 1).
-- **11 quarterly RTPI street audits (2023–2025, Q2 2024 omitted)** showed a 2.45% sampled Ghost + No Show rate across 112 routes (sampled stops, not a census; FOI 2026-0060).
+- **NTA-commissioned spot checks (11 quarterly audits, 2023–2025, Q2 2024 omitted; FOI 2026-0060):** of 14,462 sampled observations on 112 routes, 49 (0.34%) were buses shown on displays that never came ("No Show"). Another 305 (2.11%) did arrive but were never shown; the audits call those "Ghost", the opposite of what passengers mean. Sampled stops, not a census.
 
 FOI records are essential, but they are always backwards-looking — and they arrive months after the fact. I wanted a dead-simple way for Dublin commuters to log disappearing buses **live at the stop**, in the rain, in a few seconds, and publish the results as open community data.
 

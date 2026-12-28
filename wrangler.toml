@@ -30,12 +30,16 @@ RATE_LIMIT_PER_HOUR = "20"
 AGENT_RATE_LIMIT_PER_HOUR = "5"
 # Public Turnstile site key (leave empty for local dev / Turnstile disabled)
 TURNSTILE_SITE_KEY = "0x4AAAAAAG7SN0pbd8eGkldn"
-TURNSTILE_HOSTNAME = "spotghostbuses.com"
+# Comma-separated list of hostnames the bot check accepts
+TURNSTILE_HOSTNAME = "spotghostbuses.com,www.spotghostbuses.com"
 TURNSTILE_ACTION = "report"
 # Enable these flags on the production deployment after setting its secrets and Access policy.
 REQUIRE_IP_HASH_SALT = "false"
 REQUIRE_TURNSTILE_CONFIG = "false"
 REQUIRE_ACCESS_IDENTITY = "false"
+# Needed before REQUIRE_ACCESS_IDENTITY = "true": the Worker verifies the signed Access token.
+# ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
+# ACCESS_AUD = "application audience tag from Zero Trust"
 # Max bug reports per IP hash per rolling hour
 BUG_RATE_LIMIT_PER_HOUR = "5"
 # Optional bug-report email notification (needs Cloudflare Email Service:
@@ -44,6 +48,10 @@ BUG_RATE_LIMIT_PER_HOUR = "5"
 # BUG_NOTIFY_FROM = "bugs@spotghostbuses.com"
 # Retention days for pending/rejected rows (used by scheduled purge)
 PENDING_RETENTION_DAYS = "90"
+# Days before IP/device hashes are removed from published reports
+HASH_RETENTION_DAYS = "30"
+# Days before bug reports (including any contact details) are deleted
+BUG_RETENTION_DAYS = "90"
 # Optional Google Maps Platform browser key (restrict by HTTP referrer and to the Maps JavaScript API; never commit real keys)
 # GOOGLE_MAPS_CLIENT_KEY = ""
 # GOOGLE_MAPS_MAP_ID = "DEMO_MAP_ID"

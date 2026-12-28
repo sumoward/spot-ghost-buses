@@ -105,7 +105,8 @@ describe('validation & helpers', () => {
 
   it('flags links and profanity for manual moderation', () => {
     expect(needsManualModeration({ stop_name: 'Dundrum', direction: '', note: 'Check https://spam.example' }).flagged).toBe(true);
-    expect(needsManualModeration({ stop_name: 'Dundrum', direction: '', note: 'Counted down to 1 min and vanished' }).flagged).toBe(false);
+    expect(needsManualModeration({ stop_name: 'Dundrum', direction: '', note: 'Counted down to 1 min and vanished' })).toEqual({ flagged: true, reason: 'has_note' });
+    expect(needsManualModeration({ stop_name: 'Dundrum', direction: 'Northbound', note: '' }).flagged).toBe(false);
   });
 
   it('parses the agent GHOST one-line format', () => {

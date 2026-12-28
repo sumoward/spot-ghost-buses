@@ -12,7 +12,7 @@ For the past year, I have been chasing these "ghost buses" (starting with Dublin
 
 - **6,656 "Ghost Bus / No show bus" complaints** logged by the NTA contact centre in a single 12-month period (1 Mar 2025 – 23 Feb 2026; FOI 2026-0076 Record 044, network-wide).
 - **Route 14 cancelled 75,985 km in 2025 (6.49% actual)** against a 2.0% contractual cap; 25,436 km were classed non-deductible so public reports showed 4.32% (FOI 2026-0030 Record 1).
-- **11 quarterly RTPI street audits (2023–2025, Q2 2024 omitted):** 2.45% sampled Ghost + No Show across 112 routes (sampled stops, not a census; FOI 2026-0060).
+- **NTA-commissioned spot checks (11 quarterly audits, 2023–2025, Q2 2024 omitted; FOI 2026-0060):** of 14,462 sampled observations on 112 routes, 49 (0.34%) were buses shown on displays that never came ("No Show"). Another 305 (2.11%) did arrive but were never shown; the audits call those "Ghost", the opposite of what passengers mean. Sampled stops, not a census.
 
 FOI records are vital, but they arrive months after the fact. I built **Spot Ghost Buses** so anyone waiting at a Dublin bus stop can log a vanishing bus in three seconds — one-handed, with no account or login, even when mobile signal drops — and build an open, real-time community record alongside the official FOI data.
 
@@ -30,7 +30,7 @@ FOI records are vital, but they arrive months after the fact. I built **Spot Gho
   - **Public Tally & Dashboard:** all-time tallies by stop, route, and behaviour, a 30-day breakdown by hour of day (Dublin time), and paginated CC BY 4.0 CSV/JSON downloads.
   - **My Reports & Offline Outbox:** saves locally if signal drops at the stop and syncs automatically when you reconnect.
   - **Evidence & Privacy:** plain-English GDPR policy ([/privacy.html](public/privacy.html)) and FOI archive summary.
-- **Privacy & moderation controls:** No accounts, no tracking cookies, on-device GPS stop suggestions, salted IP hashes, per-IP rate limiting, duplicate-window flagging, profanity/link moderation queue (`/admin`, `/admin.html`, and `/api/admin/*` behind Cloudflare Access), optional Cloudflare Turnstile, emergency kill-switch, and a 90-day retention purge.
+- **Privacy & moderation controls:** No accounts, no tracking cookies, on-device GPS stop suggestions, salted IP hashes, per-IP rate limiting, duplicate-window flagging, profanity/link moderation queue (`/admin`, with optional verified Cloudflare Access), optional Cloudflare Turnstile, emergency kill-switch, and a 90-day retention purge.
 - **AI / open-data friendly:** Supports one-line `GHOST route=14 stop="…" behaviour=disappeared` via `/api/agent` and `/llms.txt` (when Turnstile is enabled, unverified external agent posts queue as `pending` under a stricter rate limit unless authorized via optional `AGENT_API_KEY`).
 
 ---
@@ -66,7 +66,7 @@ npm test
    npx wrangler secret put TURNSTILE_SECRET_KEY
    ```
 6. Deploy the Worker + static PWA assets: `npm run deploy`
-7. Bind custom domains in Cloudflare Workers & Pages → Custom Domains (e.g. `spotghostbuses.com` primary, with `spotghostbuses.ie` redirecting to it). Protect `/admin`, `/admin.html`, and `/api/admin/*` on every hostname with Cloudflare Zero Trust Access, disable bypass hostnames/previews, and set `REQUIRE_ACCESS_IDENTITY=true`. Keep `ADMIN_TOKEN` configured: the Worker requires both the gateway-provided identity header and the bearer in this mode.
+7. Bind custom domains in Cloudflare Workers & Pages → Custom Domains (e.g. `spotghostbuses.com` primary, with `spotghostbuses.ie` redirecting to it). Protect `/admin`, `/admin.html`, and `/api/admin/*` on every hostname with Cloudflare Zero Trust Access, disable bypass hostnames/previews, and set `REQUIRE_ACCESS_IDENTITY=true`. Keep `ADMIN_TOKEN` configured: the Worker requires both the bearer and a valid signed Access token in this mode, so set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` first.
 8. Set `REQUIRE_IP_HASH_SALT=true` and `REQUIRE_TURNSTILE_CONFIG=true` in production. When separating existing device and IP salts, first put the current `IP_HASH_SALT` value into `DEVICE_HASH_SALT` before rotating the IP salt, so existing device identities remain valid.
 
 ### Enabling the optional dashboard map
