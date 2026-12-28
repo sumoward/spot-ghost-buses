@@ -130,7 +130,28 @@ function hasAdminToken(request, env) {
  */
 async function authorizeAdmin(request, env) {
   const unauthorized = { response: json({ ok: false, error: 'Unauthorized' }, 401) };
-  if (!env?.ADMIN_TOKEN) return unauthorized;
+  const requireAccess = env?.REQUIRE_ACCESS_IDENTITY === 'true';
+  // In Access mode a valid signed assertion is enough on its own (PIN-only
+  // sign-in), so a missing ADMIN_TOKEN must not lock the admin out. Outside
+  // Access mode the bearer token is the only credential and stays required.
+  if (!requireAccess && !env?.ADMIN_TOKEN) return unauthorized;
+
+  const email = requireAccess ? await verifyAccessIdentity(request, env) : null;
+  const authorization = request.headers.get('Authorization');
+  if (requireAccess && email && (!authorization || hasAdminToken(request, env))) {
+    // PIN-only: a valid signed Access assertion authorizes on its own, before
+    // the failure counter, so past token guesses cannot lock it out. A
+    // correct bearer credential may accompany it (break-glass); a wrong one
+    // falls through and is counted below, and a credential on its own — with
+    // no valid assertion — is never enough in this mode.
+    // Cookie-authenticated state changes need a custom header, which a
+    // cross-site form/fetch cannot set without a CORS preflight: CSRF guard.
+    if (!['GET', 'HEAD'].includes(request.method) && !hasAdminToken(request, env) &&
+        request.headers.get('X-Admin-Request') !== '1') {
+      return { response: json({ ok: false, error: 'Missing X-Admin-Request header.' }, 403) };
+    }
+    return { actor: email };
+  }
 
   const maxFailures = Math.max(1, Number(env.ADMIN_MAX_FAILURES || 10));
   const now = Date.now();
@@ -149,12 +170,11 @@ async function authorizeAdmin(request, env) {
     }
   }
 
-  const email = env.REQUIRE_ACCESS_IDENTITY === 'true' ? await verifyAccessIdentity(request, env) : null;
-  if (hasAdminToken(request, env) && (env.REQUIRE_ACCESS_IDENTITY !== 'true' || email)) {
-    return { actor: email || 'admin-token' };
+  if (!requireAccess && hasAdminToken(request, env)) {
+    return { actor: 'admin-token' };
   }
   // Only count real guesses; a request with no credentials is not an attempt.
-  if (ipHash && request.headers.get('Authorization')) {
+  if (ipHash && authorization) {
     await env.DB.prepare('INSERT INTO admin_auth_failures (ip_hash, created_at) VALUES (?, ?)')
       .bind(ipHash, new Date(now).toISOString()).run();
   }

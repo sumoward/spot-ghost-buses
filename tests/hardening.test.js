@@ -125,7 +125,7 @@ describe('admin sign-in', () => {
     expect((await admin(env, { Authorization: 'Bearer admin' })).status).toBe(200);
   });
 
-  it('requires a correctly signed Access token, not just the email header', async () => {
+  it('accepts a correctly signed Access token alone (PIN-only), not just the email header or bearer token', async () => {
     const enc = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
     const makeKeys = () => crypto.subtle.generateKey(
       { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
@@ -151,6 +151,10 @@ describe('admin sign-in', () => {
       (await admin(env, { Authorization: `Bearer ${token}`, ...(jwt ? { 'Cf-Access-Jwt-Assertion': jwt } : {}) })).status;
 
     expect((await admin(env, { Authorization: 'Bearer admin', 'Cf-Access-Authenticated-User-Email': 'forged@x' })).status).toBe(401);
+    // PIN-only: a valid signed assertion with no bearer token authorizes.
+    expect((await admin(env, { 'Cf-Access-Jwt-Assertion': await sign() })).status).toBe(200);
+    // A correct token on its own is not enough in Access mode.
+    expect((await admin(env, { Authorization: 'Bearer admin' })).status).toBe(401);
     expect(await withJwt(await sign())).toBe(200);
     expect(await withJwt(await sign(), 'wrong')).toBe(401);
     expect(await withJwt(await sign({}, other.privateKey))).toBe(401);
@@ -158,6 +162,19 @@ describe('admin sign-in', () => {
     expect(await withJwt(await sign({ exp: 1 }))).toBe(401);
     const unconfigured = makeEnv({ REQUIRE_ACCESS_IDENTITY: 'true' });
     expect((await admin(unconfigured, { Authorization: 'Bearer admin', 'Cf-Access-Jwt-Assertion': await sign() })).status).toBe(401);
+    expect((await admin(unconfigured, { 'Cf-Access-Jwt-Assertion': await sign() })).status).toBe(401);
+    // State-changing PIN-only calls need the custom CSRF header.
+    const del = (headers) => worker.fetch(new Request(`${ORIGIN}/api/admin/reports/12345678`, {
+      method: 'DELETE', headers: { 'CF-Connecting-IP': '192.0.2.1', ...headers }
+    }), env);
+    expect((await del({ 'Cf-Access-Jwt-Assertion': await sign() })).status).toBe(403);
+    expect((await del({ 'Cf-Access-Jwt-Assertion': await sign(), 'X-Admin-Request': '1' })).status).toBe(404);
+    // A missing ADMIN_TOKEN secret must not lock out a valid Access sign-in.
+    const noTokenSecret = makeEnv({
+      REQUIRE_ACCESS_IDENTITY: 'true', ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com', ACCESS_AUD: 'aud1',
+      ADMIN_TOKEN: '', ADMIN_MAX_FAILURES: '99'
+    });
+    expect((await admin(noTokenSecret, { 'Cf-Access-Jwt-Assertion': await sign() })).status).toBe(200);
   });
 });
 
