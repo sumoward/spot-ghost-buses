@@ -14,7 +14,11 @@ function createDb(skip = []) {
   const db = new DatabaseSync(':memory:');
   const dir = new URL('../migrations/', import.meta.url);
   for (const file of readdirSync(dir).sort()) {
-    if (!skip.includes(file)) db.exec(readFileSync(new URL(file, dir), 'utf8'));
+    // Skip data-only GTFS imports: thousands of route/stop rows, no schema,
+    // and re-applying them for every test env times the suite out.
+    if (!skip.includes(file) && !/^\d+_gtfs_.*\.sql$/.test(file)) {
+      db.exec(readFileSync(new URL(file, dir), 'utf8'));
+    }
   }
   const prepare = (sql, binds = []) => {
     const st = db.prepare(sql);
