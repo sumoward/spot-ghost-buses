@@ -31,11 +31,11 @@ AGENT_RATE_LIMIT_PER_HOUR = "5"
 # Public Turnstile site key (leave empty for local dev / Turnstile disabled)
 TURNSTILE_SITE_KEY = "0x4AAAAAAG7SN0pbd8eGkldn"
 # Comma-separated list of hostnames the bot check accepts
-TURNSTILE_HOSTNAME = "spotghostbuses.com,www.spotghostbuses.com"
+TURNSTILE_HOSTNAME = "spotghostbuses.com,www.spotghostbuses.com,spotghostbuses.ie,www.spotghostbuses.ie"
 TURNSTILE_ACTION = "report"
 # Enable these flags on the production deployment after setting its secrets and Access policy.
 REQUIRE_IP_HASH_SALT = "false"
-REQUIRE_TURNSTILE_CONFIG = "false"
+REQUIRE_TURNSTILE_CONFIG = "true"
 REQUIRE_ACCESS_IDENTITY = "false"
 # Needed before REQUIRE_ACCESS_IDENTITY = "true": the Worker verifies the signed Access token.
 # ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
