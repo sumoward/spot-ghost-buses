@@ -544,7 +544,6 @@ function scheduleStopSearch(raw, suggestionBoxId = null) {
       const data = await res.json();
       if (!Array.isArray(data.stops) || data.stops.length === 0) return;
       dynamicStops = data.stops;
-      populateStopDatalist(data.stops);
       renderQuickStopHint($('quick-stop')?.value || '');
       if (suggestionBoxId) {
         renderStopSuggestions(suggestionBoxId, data.stops);
@@ -962,25 +961,6 @@ function renderDirectionChips(route) {
     };
     row.appendChild(btn);
   }
-}
-
-function populateStopDatalist(extraStops = []) {
-  const dl = $('stop-datalist');
-  if (!dl) return;
-  const seen = new Set();
-  const merged = [];
-  for (const s of [...extraStops, ...SEED_STOPS]) {
-    const id = String(s.stop_code || s.stop_id || '');
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    merged.push({ ...s, stop_id: id, routes: Array.isArray(s.routes) ? s.routes : [] });
-  }
-  dl.innerHTML = merged
-    .map(
-      (s) =>
-        `<option value="${escapeHtml(s.stop_id)}">Stop ${escapeHtml(s.stop_id)} · ${escapeHtml(s.stop_name)}${s.routes.length ? ` (${escapeHtml(s.routes.join(', '))})` : ''}</option>`
-    )
-    .join('');
 }
 
 // --- Usual Journey ---
@@ -1666,7 +1646,6 @@ function setupInstallBanner() {
 function init() {
   renderRouteChips();
   renderDirectionChips('14');
-  populateStopDatalist();
   renderUsualJourney();
   renderMyReports();
   if (reportChannel) reportChannel.onmessage = () => void reloadReports().catch(reportStorageError);

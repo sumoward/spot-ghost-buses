@@ -81,3 +81,10 @@ it('timeoutSignal delegates to AbortSignal.timeout without recursing and validat
   expect(helpers.resolveStopInput('5586666553')?.invalid).toBe(true);
   expect(helpers.resolveStopInput('2825')?.stop_id).toBe('2825');
 });
+
+it('shows only the custom stop suggestion list, not a native datalist too', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  expect(html).not.toContain('<datalist');
+  expect(html).not.toContain('list="stop-datalist"');
+  expect(app).not.toContain('populateStopDatalist');
+});
